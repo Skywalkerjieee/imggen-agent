@@ -1830,6 +1830,21 @@ def build_graph(
                             "input_images": request.input_images,
                         }
                     )
+                elif (
+                    state["intent"] in _IMAGE_INTENTS
+                    and _requests_prompt_rewrite(request.message)
+                    and plan.prompt.strip() == request.message.strip()
+                ):
+                    plan = plan.model_copy(
+                        update={
+                            "prompt": _fallback_positive_prompt(
+                                request.message,
+                                state["intent"],
+                                request.input_images,
+                                previous_prompt,
+                            )
+                        }
+                    )
 
                 if state.get("apply_saved_preferences", True) and state["intent"] != "image_edit":
                     plan = plan.model_copy(
