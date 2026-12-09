@@ -128,7 +128,7 @@ def test_prompt_only_intent_never_submits_to_comfyui() -> None:
     assert state["intent"] == "image_prompt"
     assert state["status"] == "completed"
     assert state["tool_call_results"] == []
-    assert "未生成图像" in state["response_message"]
+    assert state["plan"]["prompt"] in state["response_message"]
 
 
 def test_input_reference_repairs_llm_text_to_image_classification() -> None:
@@ -766,7 +766,7 @@ def test_plan_review_restores_explicit_visual_negative_constraint() -> None:
     assert "explicit_negative_constraints_restored" in report["repairs"]
 
 
-def test_plan_review_restores_explicit_reference_edit_target() -> None:
+def test_plan_review_preserves_llm_reference_edit_prompt() -> None:
     request = AgentRequest(
         message="将小猫的品种改为橘猫，其他内容不做修改",
         workflow="image_edit_qwen_2509",
@@ -782,15 +782,13 @@ def test_plan_review_restores_explicit_reference_edit_target() -> None:
 
     reviewed, report = review_agent_plan(plan, request, "image_edit", {"image_edit_qwen_2509"})
 
-    assert report["status"] == "repaired"
-    assert "explicit_edit_target_restored" in report["repairs"]
-    assert "preservation_scope_restored" in report["repairs"]
-    assert "橘猫" in reviewed.prompt
-    assert "白色和棕色相间" in reviewed.prompt
-    assert "尽量保留参考图中与本次修改无关的可见内容" in reviewed.prompt
+    assert report["status"] == "passed"
+    assert report["repairs"] == []
+    assert reviewed.prompt == plan.prompt
+    assert reviewed.negative_prompt == plan.negative_prompt
 
 
-def test_plan_review_repairs_scene_anchors_without_copying_the_full_request() -> None:
+def test_plan_review_does_not_inject_scene_anchors_into_llm_prompt() -> None:
     request = AgentRequest(
         message=(
             "把参考图改成雨后京都小巷的傍晚场景，湿润石板路映出暖黄色纸灯笼的倒影，"
@@ -812,18 +810,17 @@ def test_plan_review_repairs_scene_anchors_without_copying_the_full_request() ->
 
     reviewed, report = review_agent_plan(plan, request, "image_edit", {"image_edit_qwen_2509"})
 
-    assert report["status"] == "repaired"
-    assert report["scene_constraints"]["status"] == "repaired"
-    assert "scene_constraints_repaired" in report["repairs"]
-    assert "京都" in reviewed.prompt
-    assert "暖黄色纸灯笼" in reviewed.prompt
-    assert "樱花花瓣" in reviewed.prompt
-    assert "东京" not in reviewed.prompt
-    assert request.message not in reviewed.prompt
-    assert "参考图可见事实" not in reviewed.prompt
+    assert report == {
+        "reviewer": "deterministic",
+        "status": "passed",
+        "repairs": [],
+        "issues": [],
+    }
+    assert reviewed.prompt == plan.prompt
+    assert reviewed.negative_prompt == plan.negative_prompt
 
 
-def test_scene_mismatch_is_repaired_before_comfyui_submission() -> None:
+def test_scene_prompt_is_not_rewritten_before_comfyui_submission() -> None:
     class StaleTokyoPlanningLLM:
         async def plan(self, **kwargs):
             return {
@@ -862,13 +859,13 @@ def test_scene_mismatch_is_repaired_before_comfyui_submission() -> None:
     )
 
     assert state["status"] == "completed"
-    assert state["plan_review"]["scene_constraints"]["status"] == "repaired"
-    assert "京都" in comfyui.submit_kwargs["prompt"]
-    assert "暖黄色纸灯笼" in comfyui.submit_kwargs["prompt"]
-    assert "樱花花瓣" in comfyui.submit_kwargs["prompt"]
-    assert "东京" not in comfyui.submit_kwargs["prompt"]
+    assert state["plan_review"]["status"] == "passed"
+    assert state["plan_review"]["repairs"] == []
+    assert comfyui.submit_kwargs["prompt"] == (
+        "blue-toned anime style, rainy Tokyo alleyway with Japanese signage"
+    )
+    assert state["plan"]["prompt"] == comfyui.submit_kwargs["prompt"]
     assert request_message not in comfyui.submit_kwargs["prompt"]
-    assert "参考图可见事实" not in comfyui.submit_kwargs["prompt"]
 
 
 def test_plan_review_normalizes_json_workflow_name() -> None:
@@ -1623,7 +1620,7 @@ def test_sqlite_checkpoint_restores_session_and_supplies_history(tmp_path) -> No
     }
     assert llm.histories[1][1]["role"] == "assistant"
     assert llm.histories[1][1]["content"].startswith(first_response)
-    assert "正向提示词：Create a mountain poster" in llm.histories[1][1]["content"]
+    assert "Create a mountain poster" in llm.histories[1][1]["content"]
     assert llm.histories[2] == []
     assert third["diagnostics"]["planner"]["history_available"] == 4
     assert third["diagnostics"]["planner"]["history_injected"] == 0

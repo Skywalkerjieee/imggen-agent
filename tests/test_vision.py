@@ -50,7 +50,9 @@ def test_local_vision_client_sends_images_and_parses_review(monkeypatch) -> None
         assert payload["format"]["properties"]["composition_issues"]["type"] == "array"
         assert "anatomical_anomaly_detected" in payload["format"]["properties"]
         assert "anatomical_issues" in payload["format"]["properties"]
-        assert payload["options"] == {"temperature": 0, "num_ctx": 16_384}
+        assert payload["options"]["temperature"] == 0
+        assert payload["options"]["num_ctx"] == 16_384
+        assert payload["options"]["num_predict"] == 1800
         assert [base64.b64decode(image) for image in payload["messages"][0]["images"]] == [
             b"reference",
             b"output",

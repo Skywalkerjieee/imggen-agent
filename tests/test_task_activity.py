@@ -20,11 +20,14 @@ def test_activity_summarizes_intent_plan_and_review_results() -> None:
         "completed",
         output={"plan": {"planner": "llm", "workflow": "image_edit_qwen_2509"}},
     ) == "计划已生成：模型规划，工作流 image_edit_qwen_2509。"
-    assert activity_message(
+    review_message = activity_message(
         "review_task",
         "completed",
         output={"plan_review": {"status": "repaired", "repairs": ["workflow"]}},
-    ) == "计划检查：已自动修正，修正 1 项。"
+    )
+    assert review_message == "执行参数校验：已自动修正，修正 1 项。"
+    review_activity = make_activity("review_task", "completed")
+    assert (review_activity["stage"], review_activity["phase"]) == ("review_task", "completed")
 
 
 def test_activity_includes_bounded_plan_artifacts_and_tool_statuses() -> None:
@@ -63,15 +66,14 @@ def test_activity_includes_bounded_plan_artifacts_and_tool_statuses() -> None:
     )
 
     assert plan_activity["details"] == [
-        "重写后提示词：A ceramic cup in a sunlit spring garden",
+        "本轮提示词：A ceramic cup in a sunlit spring garden",
         "工作流：image_edit_qwen_2509",
-        "初步工具建议：comfyui.check_workflow、comfyui.submit",
+        "执行工具：comfyui.check_workflow、comfyui.submit",
     ]
     assert review_activity["details"] == [
-        "审核后提示词：Reviewed prompt",
         "工作流：image_edit_qwen_2509",
-        "审核后工具清单：comfyui.check_workflow",
-        "审核修正：workflow_aligned",
+        "执行工具校验：comfyui.check_workflow",
+        "参数校验调整：workflow_aligned",
     ]
     assert tool_activity["details"] == [
         "工具结果：comfyui.check_workflow（成功）",
@@ -129,9 +131,9 @@ def test_task_payload_exposes_persisted_activity_and_generation_state() -> None:
 
     assert payload["intent"] == "text_to_image"
     assert payload["activity"][0]["details"] == [
-        "重写后提示词：Rewritten image prompt",
+        "本轮提示词：Rewritten image prompt",
         "工作流：text_to_image_z_image_turbo",
-        "初步工具建议：comfyui.submit",
+        "执行工具：comfyui.submit",
     ]
     assert payload["activity"][1]["message"] == "图像生成已开始。"
     assert payload["image_generation"] == {"status": "running", "prompt_id": "prompt-1"}
@@ -181,6 +183,7 @@ def test_worker_records_started_and_completed_graph_stages(monkeypatch) -> None:
     state = asyncio.run(
         _invoke(
             app,
+            app.state.agent_graph,
             uuid4(),
             uuid4(),
             {},

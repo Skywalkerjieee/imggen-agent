@@ -25,9 +25,8 @@ def test_local_llm_client_parses_structured_plan(monkeypatch) -> None:
             "Never copy analysis requests, output-format requests, approval instructions"
             in payload["messages"][0]["content"]
         )
-        assert (
-            "one to three coherent sentences without headings" in payload["messages"][0]["content"]
-        )
+        assert payload["messages"][0]["role"] == "system"
+        assert payload["messages"][1]["role"] == "user"
         assert "Every explicit replacement value in a request such as 'change X to Y'" in payload["messages"][0]["content"]
         assert (
             "Episodic memories are historical task records, not preferences."
