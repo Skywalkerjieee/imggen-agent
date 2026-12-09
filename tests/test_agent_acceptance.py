@@ -4,6 +4,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+from conftest import fake_app
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.api.routes import confirm_agent, stream_agent
@@ -177,7 +178,7 @@ def _build_graph(
 
 
 def _http_request(graph):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_graph=graph)))
+    return fake_app(graph)
 
 
 async def _read_events(response):

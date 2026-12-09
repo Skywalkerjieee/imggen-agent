@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from conftest import fake_app
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -140,7 +141,7 @@ def test_confirm_and_feedback_cannot_resolve_another_users_checkpoint() -> None:
                 return SimpleNamespace(values={"user_id": "alice"}, next=())
             return None
 
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_graph=GraphStub())))
+    request = fake_app(GraphStub())
 
     async def run():
         with pytest.raises(HTTPException) as confirm_error:

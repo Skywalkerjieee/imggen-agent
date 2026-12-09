@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import fake_app
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -45,6 +46,7 @@ def test_asset_http_routes_require_auth_and_enforce_owner(tmp_path: Path) -> Non
     app.state.asset_store = AssetStore(tmp_path, max_bytes=128)
     app.state.file_asset_store = FileAssetStore(tmp_path, max_bytes=128)
     app.state.agent_graph = object()
+    app.state.graph_for_user = lambda _user_id: app.state.agent_graph
     app.include_router(router)
     alice_headers = {"Authorization": "Bearer alice-key"}
     bob_headers = {"Authorization": "Bearer bob-key"}
@@ -246,9 +248,7 @@ def test_confirmation_revalidates_legacy_checkpoint_assets_and_identity(tmp_path
 
     store = AssetStore(tmp_path)
     graph = GraphStub()
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(asset_store=store, agent_graph=graph))
-    )
+    request = fake_app(graph, asset_store=store)
     principal = RequestPrincipal(user_id="alice", auth_mode="api_key")
     body = AgentConfirmationRequest(session_id="session-1", request_id="request-1")
 

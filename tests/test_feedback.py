@@ -1,7 +1,7 @@
 import asyncio
-from types import SimpleNamespace
 
 import pytest
+from conftest import fake_app
 from fastapi import HTTPException
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
@@ -39,11 +39,7 @@ def test_feedback_revises_latest_completed_plan_and_rejects_stale_request(tmp_pa
                 allowed_workflows=["image_edit_qwen_2509"],
                 checkpointer=saver,
             )
-            app_request = SimpleNamespace(
-                app=SimpleNamespace(
-                    state=SimpleNamespace(agent_graph=graph),
-                )
-            )
+            app_request = fake_app(graph)
             first = await run_agent(
                 graph,
                 AgentRequest(
@@ -129,9 +125,7 @@ def test_normal_run_reuses_previous_plan_and_latest_output_for_follow_up(tmp_pat
                 allowed_workflows=["image_edit_qwen_2509"],
                 checkpointer=saver,
             )
-            app_request = SimpleNamespace(
-                app=SimpleNamespace(state=SimpleNamespace(agent_graph=graph))
-            )
+            app_request = fake_app(graph)
             first = await run_agent(
                 graph,
                 AgentRequest(

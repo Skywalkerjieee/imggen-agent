@@ -1,7 +1,7 @@
 import asyncio
 import json
-from types import SimpleNamespace
 
+from conftest import fake_app
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.api.routes import confirm_agent, stream_agent
@@ -67,7 +67,7 @@ async def _read_events(response):
 
 
 def _http_request(graph):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_graph=graph)))
+    return fake_app(graph)
 
 
 def test_streamed_plan_waits_for_explicit_approval_before_comfyui() -> None:
