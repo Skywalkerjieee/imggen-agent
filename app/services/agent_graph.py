@@ -920,6 +920,14 @@ def review_agent_plan(
 
     is_image_task = intent in _IMAGE_INTENTS
     normalized_prompt = plan.prompt.strip()
+    if normalized_prompt != plan.prompt:
+        updates["prompt"] = normalized_prompt
+        repairs.append("positive_prompt_trimmed")
+    normalized_negative_prompt = plan.negative_prompt.strip()
+    if normalized_negative_prompt != plan.negative_prompt:
+        repairs.append("negative_prompt_trimmed")
+    if normalized_negative_prompt != plan.negative_prompt:
+        updates["negative_prompt"] = normalized_negative_prompt
     if is_image_task and not normalized_prompt:
         issues.append("positive_prompt_is_empty")
 
