@@ -1,0 +1,22 @@
+{
+  "realm": "imggen",
+  "enabled": true,
+  "displayName": "ImgGen Agent",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "imggen-web",
+      "name": "ImgGen Web",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:4173/auth/callback"],
+      "webOrigins": ["http://127.0.0.1:4173"],
+      "attributes": {"pkce.code.challenge.method": "S256"}
+    }
+  ]
+}

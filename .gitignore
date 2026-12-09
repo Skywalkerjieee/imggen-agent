@@ -1,0 +1,69 @@
+# ============================================================================
+# Repository boundary
+#
+# The Git root is THIS directory (agent/). Everything the project needs at
+# runtime must live inside it, except two external dependencies that stay
+# outside and are documented in README:
+#     ../ComfyUI       (third-party, ~50 GB, has its own .git)
+#     ../OllamaModels  (model weights, ~11 GB)
+# Never run `git init` in the parent directory D:\ImgGen.
+# ============================================================================
+
+# --- Secrets -----------------------------------------------------------------
+# .env holds real API keys / DB passwords; only the *.example files are tracked.
+.env
+.env.*
+!.env.example
+!.env.p0.example
+*.pem
+*.key
+*.jks
+*.keystore
+
+# --- Runtime data ------------------------------------------------------------
+# data/ contains LangGraph checkpoints (full conversation history), uploaded
+# user assets, and data/llm_settings.key, the Fernet master key that decrypts
+# every user's stored LLM API key. None of it is source code.
+data/*
+!data/.gitkeep
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.tmp/
+tmp/
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.pytest_tmp/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# --- Node / web --------------------------------------------------------------
+node_modules/
+web/dist/
+web/.env.local
+web/*.png
+web/*.log
+web/web/
+test-results/
+playwright-report/
+blob-report/
+.oxlintcache
+
+# --- Logs / editor / OS ------------------------------------------------------
+*.log
+.chat-session-id
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

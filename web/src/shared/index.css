@@ -1,0 +1,46 @@
+:root {
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #293630;
+  background: #f3f6f4;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --ink: #202c26;
+  --text: #536159;
+  --muted: #819087;
+  --line: #e2e9e4;
+  --surface: #ffffff;
+  --mint-soft: #e9f4ed;
+  --mint-strong: #398161;
+  --mint-deep: #286448;
+
+  font-optical-sizing: auto;
+  font-weight: 400;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #b47a47;
+  outline-offset: 2px;
+}
+
+#root {
+  min-height: 100vh;
+}

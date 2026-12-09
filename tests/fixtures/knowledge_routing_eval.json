@@ -1,0 +1,58 @@
+[
+  {
+    "name": "automatic-qwen-inputs",
+    "route": "automatic",
+    "intent": "image_prompt",
+    "message": "为 Qwen 2509 图像编辑工作流设计提示词，并确认参考图数量约束。",
+    "expected_sources": ["workflow_inputs.md", "image_generation_basics.md"],
+    "expect_prompt_guidelines": true
+  },
+  {
+    "name": "automatic-loader-guidance",
+    "route": "automatic",
+    "intent": "image_prompt",
+    "message": "为已安装的 Qwen 编辑工作流写提示词，同时查询 loader 模型兼容要求。",
+    "expected_sources": ["model_compatibility.md"],
+    "expect_prompt_guidelines": true
+  },
+  {
+    "name": "explicit-model-query",
+    "route": "explicit",
+    "intent": "knowledge_search",
+    "message": "请明确查询知识库：Qwen 2509 使用哪些 UNET、LoRA、VAE 和 CLIP 文件？",
+    "expected_sources": ["model_compatibility.md"],
+    "expect_prompt_guidelines": false
+  },
+  {
+    "name": "explicit-memory-boundary-query",
+    "route": "explicit",
+    "intent": "knowledge_search",
+    "message": "请查询知识库：知识文档、语义偏好和情景记忆如何分开存储？",
+    "expected_sources": ["knowledge_and_memory.md"],
+    "expect_prompt_guidelines": false
+  },
+  {
+    "name": "disabled-routine-creative-prompt",
+    "route": "disabled",
+    "intent": "image_prompt",
+    "message": "为漂浮在云海上的图书馆写一段中文图像提示词。",
+    "expected_sources": [],
+    "expect_prompt_guidelines": true
+  },
+  {
+    "name": "disabled-temporary-style",
+    "route": "disabled",
+    "intent": "image_prompt",
+    "message": "本次临时使用紫色月光，为沙漠列车写提示词，不查询工作流资料。",
+    "expected_sources": [],
+    "expect_prompt_guidelines": true
+  },
+  {
+    "name": "disabled-general-chat",
+    "route": "disabled",
+    "intent": "general_chat",
+    "message": "你好，简单介绍一下你能做什么。",
+    "expected_sources": [],
+    "expect_prompt_guidelines": false
+  }
+]

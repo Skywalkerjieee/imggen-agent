@@ -1,0 +1,2 @@
+"""ImgGen Agent application package."""
+

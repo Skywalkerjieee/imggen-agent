@@ -1,0 +1,221 @@
+[
+  {
+    "name": "qwen-input-count-en",
+    "query": "Qwen 2509 image edit workflow input image count and placeholders",
+    "relevant_sections": [
+      "workflow_inputs.md#Image Workflow Inputs",
+      "image_generation_basics.md#Image Generation Workflow Notes"
+    ],
+    "topic": "workflow_inputs",
+    "language": "en",
+    "paraphrase_group": "qwen_input_count"
+  },
+  {
+    "name": "qwen-input-count-zh",
+    "query": "Qwen 2509 图像编辑工作流最多能上传几张参考图，占位符怎么填写",
+    "relevant_sections": [
+      "workflow_inputs.md#Image Workflow Inputs",
+      "image_generation_basics.md#Image Generation Workflow Notes"
+    ],
+    "topic": "workflow_inputs",
+    "language": "zh",
+    "paraphrase_group": "qwen_input_count"
+  },
+  {
+    "name": "text-to-image-zero-reference",
+    "query": "text_to_image_z_image_turbo should receive zero reference images and create its own latent",
+    "relevant_sections": [
+      "workflow_inputs.md#Image Workflow Inputs",
+      "image_generation_basics.md#Image Generation Workflow Notes"
+    ],
+    "topic": "workflow_inputs",
+    "language": "en",
+    "paraphrase_group": "text_to_image_inputs"
+  },
+  {
+    "name": "dry-run-boundary-zh",
+    "query": "dry-run 为什么不能证明本地图片路径和 ComfyUI 模型加载器一定可用",
+    "relevant_sections": [
+      "workflow_inputs.md#Image Workflow Inputs",
+      "workflow_troubleshooting.md#ComfyUI Workflow Validation Troubleshooting"
+    ],
+    "topic": "workflow_inputs",
+    "language": "mixed",
+    "paraphrase_group": "dry_run_boundary"
+  },
+  {
+    "name": "loader-validation-error-en",
+    "query": "prompt_outputs_failed_validation Value not in list loader input exact model filename",
+    "relevant_sections": [
+      "workflow_troubleshooting.md#ComfyUI Workflow Validation Troubleshooting",
+      "model_compatibility.md#ComfyUI Model Compatibility",
+      "image_generation_basics.md#Image Generation Workflow Notes"
+    ],
+    "topic": "troubleshooting",
+    "language": "en",
+    "paraphrase_group": "loader_validation"
+  },
+  {
+    "name": "loader-validation-error-zh",
+    "query": "ComfyUI 报 Value not in list 时应该如何核对 loader 的模型文件名",
+    "relevant_sections": [
+      "workflow_troubleshooting.md#ComfyUI Workflow Validation Troubleshooting",
+      "model_compatibility.md#ComfyUI Model Compatibility"
+    ],
+    "topic": "troubleshooting",
+    "language": "mixed",
+    "paraphrase_group": "loader_validation"
+  },
+  {
+    "name": "memory-boundaries-en",
+    "query": "difference between knowledge base semantic memory episodic memory and working memory",
+    "relevant_sections": [
+      "knowledge_and_memory.md#Knowledge Base and Agent Memory"
+    ],
+    "topic": "memory_boundaries",
+    "language": "en",
+    "paraphrase_group": "memory_boundaries"
+  },
+  {
+    "name": "memory-boundaries-zh",
+    "query": "知识库、长期语义偏好、情景任务和 LangGraph 工作记忆分别存在哪里",
+    "relevant_sections": [
+      "knowledge_and_memory.md#Knowledge Base and Agent Memory"
+    ],
+    "topic": "memory_boundaries",
+    "language": "zh",
+    "paraphrase_group": "memory_boundaries"
+  },
+  {
+    "name": "knowledge-reindex-restart",
+    "query": "修改或删除 knowledge_base 里的 Markdown 后什么时候重新索引并清理旧分块",
+    "relevant_sections": [
+      "knowledge_and_memory.md#Knowledge Base and Agent Memory"
+    ],
+    "topic": "memory_boundaries",
+    "language": "mixed",
+    "paraphrase_group": "knowledge_indexing"
+  },
+  {
+    "name": "qwen-model-identifiers",
+    "query": "exact Qwen 2509 UNET LoRA VAE CLIP model filenames",
+    "relevant_sections": [
+      "model_compatibility.md#ComfyUI Model Compatibility"
+    ],
+    "topic": "model_compatibility",
+    "language": "en",
+    "paraphrase_group": "model_identifiers"
+  },
+  {
+    "name": "z-image-model-identifiers",
+    "query": "Z-Image Turbo 使用哪个 UNET CLIP VAE sampler steps CFG scheduler",
+    "relevant_sections": [
+      "model_compatibility.md#ComfyUI Model Compatibility"
+    ],
+    "topic": "model_compatibility",
+    "language": "mixed",
+    "paraphrase_group": "model_identifiers"
+  },
+  {
+    "name": "qwen-2511-availability",
+    "query": "image_edit_qwen_2511 workflow can only run when which UNET file is installed",
+    "relevant_sections": [
+      "model_compatibility.md#ComfyUI Model Compatibility"
+    ],
+    "topic": "model_compatibility",
+    "language": "en",
+    "paraphrase_group": "model_identifiers"
+  },
+  {
+    "name": "default-workflow-selection",
+    "query": "默认文生图和参考图编辑分别选择哪个 workflow，显式选择是否优先",
+    "relevant_sections": [
+      "workflow_inputs.md#Image Workflow Inputs",
+      "image_generation_basics.md#Image Generation Workflow Notes"
+    ],
+    "topic": "workflow_selection",
+    "language": "mixed",
+    "paraphrase_group": "workflow_selection"
+  },
+  {
+    "name": "prompt-positive-guideline",
+    "query": "中文正向图像提示词应该怎样描述主体、场景、构图、光线和色彩",
+    "relevant_sections": [
+      "prompt_writing_guidelines.md#通用原则",
+      "prompt_writing_guidelines.md#正向提示词"
+    ],
+    "topic": "prompt_guidelines",
+    "language": "zh",
+    "paraphrase_group": "positive_prompt"
+  },
+  {
+    "name": "prompt-edit-background-guideline",
+    "query": "只替换参考图背景时如何保留前景元素位置关系，不把旧背景写进保留清单",
+    "relevant_sections": [
+      "prompt_writing_guidelines.md#图像编辑提示词"
+    ],
+    "topic": "prompt_guidelines",
+    "language": "zh",
+    "paraphrase_group": "image_edit_prompt"
+  },
+  {
+    "name": "prompt-negative-conflict-guideline",
+    "query": "负向提示词怎样避免否定正向目标以及颜色天气风格冲突",
+    "relevant_sections": [
+      "prompt_writing_guidelines.md#负向提示词"
+    ],
+    "topic": "prompt_guidelines",
+    "language": "zh",
+    "paraphrase_group": "negative_prompt"
+  },
+  {
+    "name": "prompt-only-no-submit-guideline",
+    "query": "用户只要求提示词时是否应该调用 ComfyUI 提交图像",
+    "relevant_sections": [
+      "prompt_writing_guidelines.md#输出与提交"
+    ],
+    "topic": "prompt_guidelines",
+    "language": "zh",
+    "paraphrase_group": "prompt_output"
+  },
+  {
+    "name": "negative-weather",
+    "query": "明天上海会下雨吗，最高温度是多少",
+    "relevant_sources": [],
+    "expect_retrieval": false,
+    "topic": "out_of_domain",
+    "language": "zh"
+  },
+  {
+    "name": "negative-user-preference",
+    "query": "我上次保存的青铜薄荷风格偏好是什么",
+    "relevant_sources": [],
+    "expect_retrieval": false,
+    "topic": "memory_not_knowledge",
+    "language": "zh"
+  },
+  {
+    "name": "negative-pure-creative-request",
+    "query": "画一只趴在窗台晒太阳的橘猫",
+    "relevant_sources": [],
+    "expect_retrieval": false,
+    "topic": "out_of_domain",
+    "language": "zh"
+  },
+  {
+    "name": "negative-source-code-question",
+    "query": "How do I refactor a Python binary search tree implementation?",
+    "relevant_sources": [],
+    "expect_retrieval": false,
+    "topic": "out_of_domain",
+    "language": "en"
+  },
+  {
+    "name": "negative-unindexed-model",
+    "query": "Flux Kontext maximum VRAM requirement and benchmark speed",
+    "relevant_sources": [],
+    "expect_retrieval": false,
+    "topic": "missing_knowledge",
+    "language": "en"
+  }
+]

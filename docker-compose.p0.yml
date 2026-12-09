@@ -1,0 +1,104 @@
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${P0_POSTGRES_DB:?P0_POSTGRES_DB is required}
+      POSTGRES_USER: ${P0_POSTGRES_USER:?P0_POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${P0_POSTGRES_PASSWORD:?P0_POSTGRES_PASSWORD is required}
+    ports:
+      - 127.0.0.1:${P0_POSTGRES_PORT:-5433}:5432
+    volumes:
+      - p0_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - p0-internal
+
+  redis:
+    image: redis:7.4.7-alpine3.21
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${P0_REDIS_PASSWORD:?P0_REDIS_PASSWORD is required}
+    environment:
+      REDIS_PASSWORD: ${P0_REDIS_PASSWORD:?P0_REDIS_PASSWORD is required}
+    ports:
+      - 127.0.0.1:${P0_REDIS_PORT:-6380}:6379
+    volumes:
+      - p0_redis_data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli -a "$${REDIS_PASSWORD}" ping | grep -q PONG
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    networks:
+      - p0-internal
+
+  keycloak-db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${P0_KEYCLOAK_DB:?P0_KEYCLOAK_DB is required}
+      POSTGRES_USER: ${P0_KEYCLOAK_DB_USER:?P0_KEYCLOAK_DB_USER is required}
+      POSTGRES_PASSWORD: ${P0_KEYCLOAK_DB_PASSWORD:?P0_KEYCLOAK_DB_PASSWORD is required}
+    volumes:
+      - p0_keycloak_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - p0-internal
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/${P0_KEYCLOAK_DB:?P0_KEYCLOAK_DB is required}
+      KC_DB_USERNAME: ${P0_KEYCLOAK_DB_USER:?P0_KEYCLOAK_DB_USER is required}
+      KC_DB_PASSWORD: ${P0_KEYCLOAK_DB_PASSWORD:?P0_KEYCLOAK_DB_PASSWORD is required}
+      KC_HTTP_PORT: 8080
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${P0_KEYCLOAK_ADMIN_USERNAME:?P0_KEYCLOAK_ADMIN_USERNAME is required}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${P0_KEYCLOAK_ADMIN_PASSWORD:?P0_KEYCLOAK_ADMIN_PASSWORD is required}
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    volumes:
+      - ./keycloak/import:/opt/keycloak/data/import:ro
+    ports:
+      - 127.0.0.1:${P0_KEYCLOAK_PORT:-8080}:8080
+    networks:
+      - p0-internal
+
+volumes:
+  p0_postgres_data:
+    name: imggen_agent_p0_postgres_data
+  p0_redis_data:
+    name: imggen_agent_p0_redis_data
+  p0_keycloak_postgres_data:
+    name: imggen_agent_p0_keycloak_postgres_data
+
+networks:
+  p0-internal:
+    name: imggen_agent_p0

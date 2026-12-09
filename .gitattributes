@@ -1,0 +1,23 @@
+# Normalize line endings in the repository; keep Windows scripts CRLF so they
+# still run under Windows PowerShell 5.1.
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets: never diff or merge them as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.sqlite binary
+*.pdf binary
+
+# Lockfiles: tracked, but hidden from diffs and language stats.
+package-lock.json -diff linguist-generated

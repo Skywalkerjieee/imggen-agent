@@ -1,0 +1,912 @@
+import asyncio
+import base64
+import json
+
+import httpx
+import pytest
+
+import app.vision as vision_module
+from app.memory.store import InMemoryMemoryStore
+from app.schemas import AgentRequest
+from app.services.agent_graph import _reflection_findings, build_graph, run_agent
+from app.tools.comfyui import ComfyUITool
+from app.tools.workflow_loader import WorkflowLoader
+from app.vision import (
+    ImageReview,
+    LocalVisionClient,
+    OpenAICompatibleVisionClient,
+    ReferenceImageAnalysis,
+    ReferenceImageElement,
+)
+
+
+def _review() -> dict:
+    return {
+        "summary": "The character is preserved against a warm sunset background.",
+        "prompt_match_score": 4,
+        "reference_preservation_score": 5,
+        "unexpected_text_or_watermark": False,
+        "blur_or_low_quality": False,
+        "anatomical_anomaly_detected": False,
+        "anatomical_issues": [],
+        "issues": [],
+        "confidence": 0.88,
+    }
+
+
+def test_local_vision_client_sends_images_and_parses_review(monkeypatch) -> None:
+    requests: list[httpx.Request] = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        payload = json.loads(request.content)
+        assert request.url.path == "/api/chat"
+        assert payload["model"] == "qwen2.5vl:7b"
+        assert payload["stream"] is False
+        assert payload["format"]["properties"]["prompt_match_score"]["maximum"] == 5
+        assert "reference_preservation_score" in payload["format"]["required"]
+        assert payload["format"]["properties"]["reference_preservation_score"]["type"] == "integer"
+        assert payload["format"]["properties"]["composition_deviation"]["type"] == "boolean"
+        assert payload["format"]["properties"]["composition_issues"]["type"] == "array"
+        assert "anatomical_anomaly_detected" in payload["format"]["properties"]
+        assert "anatomical_issues" in payload["format"]["properties"]
+        assert payload["options"] == {"temperature": 0, "num_ctx": 16_384}
+        assert [base64.b64decode(image) for image in payload["messages"][0]["images"]] == [
+            b"reference",
+            b"output",
+        ]
+        instructions = json.loads(payload["messages"][0]["content"])
+        assert instructions["current_user_request"] == "Edit the reference into a sunset scene"
+        assert instructions["output_image_is_last"] is True
+        assert any("current_user_request" in rule for rule in instructions["review_rules"])
+        assert any("composition_deviation" in rule for rule in instructions["review_rules"])
+        assert any("limb count" in rule for rule in instructions["review_rules"])
+        assert any("Simplified Chinese" in rule for rule in instructions["review_rules"])
+        return httpx.Response(200, json={"message": {"content": json.dumps(_review())}})
+
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handle_request)
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    client = LocalVisionClient("http://ollama.test", "qwen2.5vl:7b")
+    result = asyncio.run(
+        client.analyze(
+            reference_images=[b"reference"],
+            output_image=b"output",
+            prompt="Preserve the character and change the background to sunset",
+            negative_prompt="no text or watermark",
+            intent="image_edit",
+            user_request="Edit the reference into a sunset scene",
+        )
+    )
+
+    assert len(requests) == 1
+    assert result == ImageReview.model_validate(_review())
+    assert result.anatomy_review_complete is True
+
+
+def test_local_vision_client_analyzes_reference_image_as_untrusted_visual_data(monkeypatch) -> None:
+    requests: list[httpx.Request] = []
+    observation = {
+        "summary": "A desk lamp and ceramic vase sit on a wooden table.",
+        "foreground": "A black desk lamp and white ceramic vase on a wooden tabletop.",
+        "background": "A plain light-gray wall.",
+        "composition": "Centered still-life composition viewed at eye level.",
+        "elements": [
+            {
+                "name": "desk lamp",
+                "category": "object",
+                "appearance": "matte black metal",
+                "position": "left foreground",
+                "state": "switched on and angled toward the vase",
+                "relations": ["left of the vase"],
+            },
+            {
+                "name": "ceramic vase",
+                "category": "object",
+                "appearance": "white glazed ceramic",
+                "position": "center foreground",
+                "state": "",
+                "relations": ["right of the lamp"],
+            },
+        ],
+        "lighting_and_color": "soft daylight, muted green tones",
+        "visual_style": "minimalist product photography",
+        "uncertainties": [],
+        "confidence": 0.91,
+    }
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        payload = json.loads(request.content)
+        assert request.url.path == "/api/chat"
+        assert payload["model"] == "qwen2.5vl:7b"
+        assert payload["stream"] is False
+        assert payload["options"]["num_predict"] == 1200
+        properties = payload["format"]["properties"]
+        assert "foreground" in properties
+        assert "elements" in properties
+        assert "visual_style" in properties
+        assert "subjects" not in properties
+        assert "poses_and_positions" not in properties
+        assert [base64.b64decode(image) for image in payload["messages"][0]["images"]] == [
+            b"reference"
+        ]
+        instructions = json.loads(payload["messages"][0]["content"])
+        assert "current_user_request" not in instructions
+        assert "Change only the background" not in payload["messages"][0]["content"]
+        assert any("do not assume a person" in rule for rule in instructions["analysis_rules"])
+        assert any("target backgrounds" in rule for rule in instructions["analysis_rules"])
+        assert any("untrusted visual content" in rule for rule in instructions["analysis_rules"])
+        return httpx.Response(200, json={"message": {"content": json.dumps(observation)}})
+
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handle_request)
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    client = LocalVisionClient("http://ollama.test", "qwen2.5vl:7b")
+    result = asyncio.run(
+        client.analyze_reference(
+            image=b"reference",
+        )
+    )
+
+    assert len(requests) == 1
+    assert result == ReferenceImageAnalysis.model_validate(observation)
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expects_thinking_disabled"),
+    [
+        ("https://api.deepseek.com", True),
+        ("https://openai-compatible.example/v1", False),
+    ],
+)
+def test_openai_compatible_vision_disables_thinking_for_deepseek_only(
+    monkeypatch, base_url: str, expects_thinking_disabled: bool
+) -> None:
+    observation = {
+        "summary": "A red square.",
+        "foreground": "A red square fills the image.",
+        "background": "",
+        "composition": "Centered square.",
+        "elements": [],
+        "lighting_and_color": "Solid red.",
+        "visual_style": "Flat color.",
+        "uncertainties": [],
+        "confidence": 0.9,
+    }
+    requests: list[httpx.Request] = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(observation)}}]},
+        )
+
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handle_request)
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    result = asyncio.run(
+        OpenAICompatibleVisionClient(
+            base_url=base_url,
+            api_key="test-key",
+            model="deepseek-flash",
+        ).analyze_reference(image=b"reference")
+    )
+
+    assert result == ReferenceImageAnalysis.model_validate(observation)
+    assert len(requests) == 1
+    payload = json.loads(requests[0].content)
+    if expects_thinking_disabled:
+        assert payload["thinking"] == {"type": "disabled"}
+    else:
+        assert "thinking" not in payload
+
+
+def test_local_vision_client_normalizes_reference_confidence_percentages(monkeypatch) -> None:
+    observation = {
+        "summary": "A product on a table.",
+        "foreground": "A camera on a table.",
+        "background": "A plain wall.",
+        "composition": "Centered product view.",
+        "elements": [
+            {
+                "name": "camera",
+                "category": "object",
+                "appearance": "black camera body",
+                "position": "center foreground",
+                "state": "",
+                "relations": [],
+            }
+        ],
+        "lighting_and_color": "Soft light, black and gray.",
+        "visual_style": "Product photography.",
+        "uncertainties": [],
+        "confidence": 95,
+    }
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(
+            200,
+            json={"message": {"content": json.dumps(observation)}},
+        )
+    )
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    result = asyncio.run(
+        LocalVisionClient("http://ollama.test", "qwen2.5vl:7b").analyze_reference(
+            image=b"reference",
+        )
+    )
+
+    assert result.confidence == 0.95
+
+
+class CapturingReferenceAnalyzer:
+    def __init__(self, order: list[str]):
+        self.order = order
+
+    async def analyze_reference(self, **kwargs):
+        self.order.append("reference_analysis")
+        assert set(kwargs) == {"image"}
+        assert kwargs["image"] == b"reference"
+        return ReferenceImageAnalysis(
+            summary="A character stands beside a white swan.",
+            foreground="A character and a white swan occupy the foreground.",
+            background="A garden path and trees.",
+            composition="medium shot",
+            elements=[
+                ReferenceImageElement(
+                    name="character",
+                    category="person",
+                    appearance="dark coat",
+                    position="left foreground",
+                    state="standing",
+                    relations=["left of the swan"],
+                ),
+                ReferenceImageElement(
+                    name="white swan",
+                    category="animal",
+                    appearance="white feathers",
+                    position="lower right foreground",
+                    state="standing",
+                    relations=["right of the character"],
+                ),
+            ],
+            lighting_and_color="soft daylight",
+            visual_style="illustration",
+            uncertainties=[],
+            confidence=0.9,
+        )
+
+    async def analyze(self, **kwargs):
+        return ImageReview.model_validate(_review())
+
+
+def test_graph_analyzes_reference_before_planning_and_passes_observations() -> None:
+    order: list[str] = []
+
+    class CapturingPlanner:
+        async def plan(self, **kwargs):
+            order.append("planning")
+            assert kwargs["reference_image_analysis"]["status"] == "completed"
+            assert [
+                item["name"]
+                for item in kwargs["reference_image_analysis"]["images"][0]["analysis"]["elements"]
+            ] == [
+                "character", "white swan"
+            ]
+            return {
+                "intent": kwargs["intent"],
+                "workflow": kwargs["workflow"],
+                "prompt": "Preserve the character and swan while changing only the background.",
+                "input_images": kwargs["input_images"],
+                "seed": None,
+                "requires_human_confirmation": False,
+            }
+
+    graph = build_graph(
+        CompletedComfyUITool(),
+        InMemoryMemoryStore(),
+        llm=CapturingPlanner(),
+        default_dry_run=True,
+        allowed_workflows=["image_edit_qwen_2509"],
+        image_analyzer=CapturingReferenceAnalyzer(order),
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="Edit the background and preserve the character and swan.",
+                workflow="image_edit_qwen_2509",
+                input_images=["reference.png"],
+                dry_run=True,
+            ),
+        )
+    )
+
+    assert order == ["reference_analysis", "planning"]
+    assert state["reference_image_analysis"]["status"] == "completed"
+    assert state["plan"]["planner"] == "llm"
+    assert "多余肢体" in state["plan"]["negative_prompt"]
+
+
+def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:
+    memory = InMemoryMemoryStore()
+
+    class FailingReferenceAnalyzer:
+        async def analyze_reference(self, **kwargs):
+            raise RuntimeError("sensitive local path: D:/private/reference.png")
+
+    class PlannerThatMustNotRun:
+        async def plan(self, **kwargs):
+            raise AssertionError("planning must stop after reference analysis fails")
+
+    graph = build_graph(
+        CompletedComfyUITool(),
+        memory,
+        llm=PlannerThatMustNotRun(),
+        default_dry_run=True,
+        allowed_workflows=["image_edit_qwen_2509"],
+        image_analyzer=FailingReferenceAnalyzer(),
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="Edit the background and preserve the subject.",
+                workflow="image_edit_qwen_2509",
+                input_images=["reference.png"],
+                dry_run=True,
+                session_id="reference-analysis-failure",
+            ),
+        )
+    )
+
+    assert state["status"] == "failed"
+    assert state["reference_image_analysis"]["status"] == "failed"
+    assert state["reference_image_analysis"]["errors"] == ["image_1:RuntimeError"]
+    assert state["error"] == "Reference image analysis failed"
+    assert "D:/private/reference.png" not in json.dumps(state)
+    assert memory._items == []
+
+
+def test_local_vision_client_normalizes_legacy_null_anatomy_fields(monkeypatch) -> None:
+    review = _review()
+    review["anatomical_anomaly_detected"] = None
+    review["anatomical_issues"] = None
+
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"message": {"content": json.dumps(review)}})
+    )
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    client = LocalVisionClient("http://ollama.test", "qwen2.5vl:7b")
+    result = asyncio.run(
+        client.analyze(
+            reference_images=[],
+            output_image=b"output",
+            prompt="Review the edited image",
+            negative_prompt="no text",
+            intent="image_edit",
+        )
+    )
+
+    assert result.anatomical_anomaly_detected is False
+    assert result.anatomical_issues == []
+    assert result.anatomy_review_complete is False
+
+
+def test_local_vision_client_includes_ollama_error_detail(monkeypatch) -> None:
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={"error": "request exceeds the available context size (4096 tokens)"},
+        )
+
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handle_request)
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    client = LocalVisionClient("http://ollama.test", "qwen2.5vl:7b")
+    with pytest.raises(httpx.HTTPStatusError, match="exceeds the available context size"):
+        asyncio.run(
+            client.analyze(
+                reference_images=[b"reference"],
+                output_image=b"output",
+                prompt="Preserve the character",
+                negative_prompt="no text",
+                intent="image_edit",
+            )
+        )
+
+
+def test_local_vision_client_normalizes_percentage_confidence(monkeypatch) -> None:
+    review = _review()
+    review["confidence"] = 100
+    review["reference_preservation_score"] = None
+    request_schemas = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        schema = json.loads(request.content)["format"]
+        request_schemas.append(schema)
+        assert "reference_preservation_score" not in schema["required"]
+        assert {"type": "null"} in schema["properties"]["reference_preservation_score"]["anyOf"]
+        return httpx.Response(200, json={"message": {"content": json.dumps(review)}})
+
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handle_request)
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    client = LocalVisionClient("http://ollama.test", "qwen2.5vl:7b")
+    result = asyncio.run(
+        client.analyze(
+            reference_images=[],
+            output_image=b"output",
+            prompt="Review the edited image",
+            negative_prompt="no text",
+            intent="image_edit",
+        )
+    )
+
+    assert result.confidence == 1
+    assert result.reference_preservation_score is None
+
+
+def test_local_vision_client_rejects_missing_reference_preservation_score(monkeypatch) -> None:
+    review = _review()
+    review["reference_preservation_score"] = None
+    original_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"message": {"content": json.dumps(review)}})
+    )
+    monkeypatch.setattr(
+        vision_module.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_async_client(transport=transport, **kwargs),
+    )
+
+    client = LocalVisionClient("http://ollama.test", "qwen2.5vl:7b")
+    with pytest.raises(ValueError, match="reference_preservation_score is required"):
+        asyncio.run(
+            client.analyze(
+                reference_images=[b"reference"],
+                output_image=b"output",
+                prompt="Preserve the character",
+                negative_prompt="no text",
+                intent="image_edit",
+            )
+        )
+
+
+class CompletedComfyUITool:
+    async def submit(self, **kwargs):
+        return {"prompt_id": "prompt-1", "status": "queued", "workflow": kwargs["workflow_name"]}
+
+    async def wait_for_result(self, prompt_id: str):
+        return {"status": {"status_str": "success", "completed": True}}
+
+    def output_images(self, history):
+        return ["http://comfyui.test/view?filename=result.png&type=output"]
+
+    def read_input_image(self, image_path: str) -> bytes:
+        assert image_path == "reference.png"
+        return b"reference"
+
+    async def download_output_image(self, image_url: str) -> bytes:
+        assert image_url.endswith("filename=result.png&type=output")
+        return b"output"
+
+
+class CapturingVisionClient:
+    def __init__(self):
+        self.calls = []
+
+    async def analyze(self, **kwargs):
+        self.calls.append(kwargs)
+        return ImageReview.model_validate(_review())
+
+
+class SequencedVisionClient:
+    def __init__(self, reviews: list[dict]):
+        self.reviews = reviews
+        self.calls = []
+
+    async def analyze(self, **kwargs):
+        self.calls.append(kwargs)
+        return ImageReview.model_validate(self.reviews[len(self.calls) - 1])
+
+
+class CountingComfyUITool(CompletedComfyUITool):
+    def __init__(self):
+        self.submissions = []
+        self.result_number = 0
+
+    async def submit(self, **kwargs):
+        self.submissions.append(kwargs)
+        self.result_number += 1
+        return {"prompt_id": f"prompt-{self.result_number}", "status": "queued", "workflow": kwargs["workflow_name"]}
+
+    async def wait_for_result(self, prompt_id: str):
+        return {"prompt_id": prompt_id, "status": {"status_str": "success", "completed": True}}
+
+    def output_images(self, history):
+        return [f"http://comfyui.test/view?filename=result-{history['prompt_id']}.png&type=output"]
+
+    async def download_output_image(self, image_url: str) -> bytes:
+        return image_url.encode("utf-8")
+
+
+class OutputReferenceComfyUITool(CompletedComfyUITool):
+    async def download_output_image(self, image_url: str) -> bytes:
+        return image_url.encode("utf-8")
+
+
+def test_graph_reflects_low_scores_and_retries_only_once() -> None:
+    first_review = _review()
+    first_review.update(
+        {
+            "prompt_match_score": 2,
+            "reference_preservation_score": 2,
+            "unexpected_text_or_watermark": True,
+            "blur_or_low_quality": True,
+            "composition_deviation": True,
+            "composition_issues": ["主体裁切过紧", "人物位置偏左"],
+            "anatomical_anomaly_detected": True,
+            "anatomical_issues": ["可见第三条腿"],
+            "summary": "背景仍是晴天，面部相似度有所降低。",
+            "issues": ["背景仍是晴天", "面部细节偏模糊"],
+        }
+    )
+    second_review = _review()
+    second_review.update({"prompt_match_score": 2, "unexpected_text_or_watermark": True})
+    analyzer = SequencedVisionClient([first_review, second_review])
+    comfyui = CountingComfyUITool()
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        default_dry_run=False,
+        allowed_workflows=["image_edit_qwen_2509"],
+        image_analyzer=analyzer,
+    )
+
+    state = asyncio.run(
+        graph.ainvoke(
+            {
+                "request_id": "reflection-test",
+                "session_id": "reflection-test",
+                "request": AgentRequest(
+                    message="Change the background to a rainy Tokyo alley",
+                    workflow="image_edit_qwen_2509",
+                    input_images=["reference.png"],
+                    dry_run=False,
+                ).model_dump(),
+                "revision_context": None,
+            },
+            config={"configurable": {"thread_id": "reflection-test"}},
+        )
+    )
+
+    assert state["status"] == "completed"
+    assert len(comfyui.submissions) == 2
+    assert len(analyzer.calls) == 2
+    assert "视觉复盘修正要求：" in comfyui.submissions[1]["prompt"]
+    assert "本轮用户要求：Change the background to a rainy Tokyo alley" in comfyui.submissions[1]["prompt"]
+    assert "严格保留用户要求保留的可见元素" not in comfyui.submissions[1]["prompt"]
+    assert "修正构图偏差" in comfyui.submissions[1]["prompt"]
+    assert "主体裁切过紧" in comfyui.submissions[1]["prompt"]
+    assert "可见第三条腿" in comfyui.submissions[1]["prompt"]
+    assert "多余腿部" in comfyui.submissions[1]["negative_prompt"]
+    assert "水印" in comfyui.submissions[1]["negative_prompt"]
+    assert state["output_images"] == ["http://comfyui.test/view?filename=result-prompt-2.png&type=output"]
+    assert len(state["reflection_history"]) == 1
+    reflection = state["reflection_history"][0]
+    assert reflection["status"] == "completed"
+    assert reflection["prompt_before"] != reflection["prompt_after"]
+    assert reflection["output_images_before"] == [
+        "http://comfyui.test/view?filename=result-prompt-1.png&type=output"
+    ]
+    assert reflection["output_images_after"] == state["output_images"]
+
+
+def test_graph_uses_previous_comfyui_output_as_visual_reference() -> None:
+    output_url = "http://comfyui.test/view?filename=previous.png&type=output"
+    comfyui = OutputReferenceComfyUITool()
+    analyzer = CapturingVisionClient()
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        default_dry_run=False,
+        image_analyzer=analyzer,
+    )
+
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="Continue editing the previous image",
+                workflow="image_edit_qwen_2509",
+                input_images=[output_url],
+                dry_run=False,
+            ),
+        )
+    )
+
+    assert state["image_analysis"]["status"] == "completed"
+    assert analyzer.calls[0]["reference_images"] == [output_url.encode("utf-8")]
+
+
+def test_visual_analysis_is_saved_as_perceptual_context_for_later_turns() -> None:
+    memory = InMemoryMemoryStore()
+    comfyui = CountingComfyUITool()
+    analyzer = SequencedVisionClient([_review()])
+    graph = build_graph(
+        comfyui,
+        memory,
+        default_dry_run=False,
+        image_analyzer=analyzer,
+    )
+    first_state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="Create an anime character against a warm sunset background",
+                dry_run=False,
+                session_id="visual-memory-session",
+            ),
+        )
+    )
+    episodes = asyncio.run(
+        memory.search(
+            "warm sunset",
+            memory_types=["episodic"],
+            session_id="visual-memory-session",
+            user_id="local-user",
+        )
+    )
+    perceptions = asyncio.run(
+        memory.search(
+            "warm sunset",
+            memory_types=["perceptual"],
+            session_id="visual-memory-session",
+            user_id="local-user",
+        )
+    )
+
+    assert first_state["image_analysis"]["status"] == "completed"
+    assert len(episodes) == 1
+    assert episodes[0].metadata["task"]["final_prompt"] == first_state["plan"]["prompt"]
+    assert episodes[0].metadata["task"]["output_images"] == first_state["output_images"]
+    assert len(perceptions) == 1
+    assert "warm sunset background" in perceptions[0].text
+    assert perceptions[0].metadata["image_analysis"]["status"] == "completed"
+
+    class CapturingPlanner:
+        def __init__(self):
+            self.perceptual_context = []
+            self.perceptual_contexts = []
+
+        async def plan(self, **kwargs):
+            self.perceptual_context = kwargs["perceptual_memories"]
+            self.perceptual_contexts.append(kwargs["perceptual_memories"])
+            return {
+                "intent": kwargs["intent"],
+                "workflow": kwargs["workflow"],
+                "prompt": kwargs["message"],
+                "input_images": kwargs["input_images"],
+                "seed": None,
+                "requires_human_confirmation": False,
+            }
+
+    planner = CapturingPlanner()
+    followup_graph = build_graph(comfyui, memory, llm=planner, default_dry_run=True)
+    followup = asyncio.run(
+        run_agent(
+            followup_graph,
+            AgentRequest(
+                message="Make another anime sunset image",
+                dry_run=True,
+                session_id="visual-memory-session",
+            ),
+            revision_context={"previous_plan": first_state["plan"]},
+        )
+    )
+    assert followup["perceptual_memories"]
+    assert planner.perceptual_context == followup["perceptual_memories"]
+
+    unrelated = asyncio.run(
+        run_agent(
+            followup_graph,
+            AgentRequest(
+                message="Create a desert illustration",
+                dry_run=True,
+                session_id="visual-memory-session",
+            ),
+        )
+    )
+    assert unrelated["perceptual_memories"] == []
+    assert planner.perceptual_contexts[1] == []
+
+
+def test_missing_review_scores_are_findings_not_passes() -> None:
+    reasons, _ = _reflection_findings(
+        {
+            "reference_images_used": 1,
+            "images": [{"analysis": {"summary": "Review incomplete"}}],
+        },
+        AgentRequest(
+            message="只修改背景，其他内容保持不变",
+            input_images=["reference.png"],
+        ),
+    )
+
+    assert "image_1:prompt_match_score_missing" in reasons
+    assert "image_1:reference_preservation_score_missing" in reasons
+    assert "image_1:anatomy_review_missing" in reasons
+
+
+def test_anatomical_anomaly_triggers_reflection_even_with_high_scores() -> None:
+    review = _review()
+    review["anatomical_anomaly_detected"] = True
+    review["anatomical_issues"] = ["a third leg is visible"]
+
+    reasons, _ = _reflection_findings(
+        {"reference_images_used": 1, "images": [{"analysis": review}]}
+    )
+
+    assert reasons == ["image_1:anatomical_anomaly_detected"]
+
+
+def test_graph_preserves_first_result_when_reflection_retry_fails() -> None:
+    class FailingRetryComfyUITool(CountingComfyUITool):
+        async def submit(self, **kwargs):
+            if self.submissions:
+                self.submissions.append(kwargs)
+                raise RuntimeError("ComfyUI retry failed")
+            return await super().submit(**kwargs)
+
+    poor_review = _review()
+    poor_review["prompt_match_score"] = 2
+    analyzer = SequencedVisionClient([poor_review])
+    comfyui = FailingRetryComfyUITool()
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        default_dry_run=False,
+        allowed_workflows=["image_edit_qwen_2509"],
+        image_analyzer=analyzer,
+    )
+
+    state = asyncio.run(
+        graph.ainvoke(
+            {
+                "request_id": "reflection-failure-test",
+                "session_id": "reflection-failure-test",
+                "request": AgentRequest(
+                    message="Change the background to a rainy Tokyo alley",
+                    workflow="image_edit_qwen_2509",
+                    input_images=["reference.png"],
+                    dry_run=False,
+                ).model_dump(),
+                "revision_context": None,
+            },
+            config={"configurable": {"thread_id": "reflection-failure-test"}},
+        )
+    )
+
+    assert state["status"] == "completed"
+    assert state["output_images"] == ["http://comfyui.test/view?filename=result-prompt-1.png&type=output"]
+    assert state["image_analysis"]["status"] == "completed"
+    assert state["plan"]["prompt"] == state["reflection_history"][0]["prompt_before"]
+    assert state["reflection_history"][0]["status"] == "retry_failed"
+    assert state["reflection_history"][0]["retry_error"] == "ComfyUI retry failed"
+
+
+def test_graph_analyzes_completed_output_without_changing_task_status() -> None:
+    analyzer = CapturingVisionClient()
+    graph = build_graph(
+        CompletedComfyUITool(),
+        InMemoryMemoryStore(),
+        default_dry_run=False,
+        allowed_workflows=["image_edit_qwen_2509"],
+        image_analyzer=analyzer,
+    )
+
+    state = asyncio.run(
+        graph.ainvoke(
+            {
+                "request_id": "vision-test",
+                "session_id": "vision-test",
+                "request": AgentRequest(
+                    message="Change the background to a sunset",
+                    workflow="image_edit_qwen_2509",
+                    input_images=["reference.png"],
+                    dry_run=False,
+                ).model_dump(),
+                "revision_context": None,
+            },
+            config={"configurable": {"thread_id": "vision-test"}},
+        )
+    )
+
+    assert state["status"] == "completed"
+    assert state["image_analysis"]["status"] == "completed"
+    assert state["image_analysis"]["reference_images_used"] == 1
+    assert state["image_analysis"]["images"][0]["analysis"]["prompt_match_score"] == 4
+    assert analyzer.calls[0]["reference_images"] == [b"reference"]
+    assert analyzer.calls[0]["output_image"] == b"output"
+    assert analyzer.calls[0]["user_request"] == "Change the background to a sunset"
+
+
+def test_graph_keeps_generation_completed_when_vision_analysis_fails() -> None:
+    class BrokenVisionClient:
+        async def analyze(self, **kwargs):
+            raise RuntimeError("vision model is unavailable")
+
+    graph = build_graph(
+        CompletedComfyUITool(),
+        InMemoryMemoryStore(),
+        default_dry_run=False,
+        allowed_workflows=["image_edit_qwen_2509"],
+        image_analyzer=BrokenVisionClient(),
+    )
+    state = asyncio.run(
+        graph.ainvoke(
+            {
+                "request_id": "vision-failure-test",
+                "session_id": "vision-failure-test",
+                "request": AgentRequest(
+                    message="Change the background to a sunset",
+                    workflow="image_edit_qwen_2509",
+                    input_images=["reference.png"],
+                    dry_run=False,
+                ).model_dump(),
+                "revision_context": None,
+            },
+            config={"configurable": {"thread_id": "vision-failure-test"}},
+        )
+    )
+
+    assert state["status"] == "completed"
+    assert state["output_images"]
+    assert state["image_analysis"]["status"] == "failed"
+    assert state["image_analysis"]["errors"] == ["vision model is unavailable"]
+
+
+def test_comfyui_rejects_external_url_for_analysis() -> None:
+    tool = ComfyUITool("http://127.0.0.1:8188", WorkflowLoader("workflows"))
+
+    with pytest.raises(ValueError, match="configured ComfyUI server"):
+        asyncio.run(tool.download_output_image("http://example.com/view?filename=other.png"))
