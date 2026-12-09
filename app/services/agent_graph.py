@@ -926,6 +926,11 @@ def review_agent_plan(
     normalized_negative_prompt = plan.negative_prompt.strip()
     if normalized_negative_prompt != plan.negative_prompt:
         repairs.append("negative_prompt_trimmed")
+    if is_image_task:
+        preserved = _preserve_explicit_negative_constraints(plan, request)
+        if preserved.negative_prompt != normalized_negative_prompt:
+            repairs.append("explicit_negative_constraints_restored")
+        normalized_negative_prompt = preserved.negative_prompt
     if normalized_negative_prompt != plan.negative_prompt:
         updates["negative_prompt"] = normalized_negative_prompt
     if is_image_task and not normalized_prompt:
