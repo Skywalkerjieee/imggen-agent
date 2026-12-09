@@ -1,5 +1,27 @@
 # ImgGen Agent
 
+## 无 GPU 快速开始
+
+在仓库根目录使用 Python 3.11+ 执行以下三行，即可启动本地 Agent API，
+浏览 `http://127.0.0.1:8000/docs`。此模式以规则回退完成规划，
+`DRY_RUN=true` 不向 ComfyUI 提交图像任务。
+
+```powershell
+python -m pip install -e ".[dev]"
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+$env:DRY_RUN = 'true'; $env:LLM_ENABLED = 'false'; python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+## 完整创作环境的外部依赖
+
+- [ComfyUI](https://github.com/Comfy-Org/ComfyUI) 需单独安装在仓库外，默认由脚本从仓库同级的 `ComfyUI/` 启动，API 使用 `127.0.0.1:8188`。按其安装说明配置 Python 环境、节点及工作流所需模型。ComfyUI 遵循 GPL-3.0，本仓库通过 HTTP API 与其交互，不包含其代码和模型。
+- [Ollama](https://ollama.com/download) 需单独安装，默认 API 为 `127.0.0.1:11434`；模型权重存放于仓库外的 `OllamaModels/`。也可以在设置中使用兼容 OpenAI API 的外部模型。
+- 完整 Web 开发模式还需 Docker Desktop、PostgreSQL/Redis/Keycloak 容器、Node.js（版本见 `.node-version`）以及 `.[dev,p0]` 依赖。按照下文的环境模板和启动步骤配置。
+
+默认目录不适用时，在执行 `start-dev.ps1` 之前设置 `IMGGEN_COMFYUI_ROOT`、
+`IMGGEN_COMFY_PYTHON`、`IMGGEN_AGENT_PYTHON`、`IMGGEN_OLLAMA_MODELS`；
+也可设置 `IMGGEN_CONDA_ROOT` 和 `IMGGEN_OUTPUT_DIR`。这些路径均指向仓库外。
+
 这是一个围绕 ComfyUI 的本地优先图像生成/编辑 Agent 学习项目。当前已具备图像任务规划与执行、会话上下文、分层记忆和独立知识库 RAG 的基础闭环，并已实现第一阶段的用户身份隔离切片。该切片用于建立身份边界，不等同于完整的生产级多租户部署。
 
 项目当前处于“第一阶段：整体框架搭建与可用性验证”。完整的功能范围、实现状态、验收标准和第二阶段边界见 [需求文档](docs/requirements.md)。
