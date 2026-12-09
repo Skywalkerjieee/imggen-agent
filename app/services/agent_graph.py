@@ -1513,7 +1513,7 @@ def build_graph(
             try:
                 kwargs["user_id"] = state.get("user_id") or LOCAL_USER_ID
                 return await memory.search(request.message, **kwargs)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - memory is optional context
                 # 自动上下文是增强信息。Qdrant 或 embedding 暂时不可用时，
                 # 主任务仍可在没有该类记忆的情况下继续，诊断信息保留故障原因。
                 diagnostics = _append_diagnostic_warning(
@@ -1670,7 +1670,7 @@ def build_graph(
                     should_retrieve=should_retrieve_knowledge,
                     planned_queries=planned_queries,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - automatic retrieval may degrade
                 # 自动技术 RAG 失败时允许继续规划；显式 knowledge.search 仍由
                 # 工具路由返回失败，二者不能混为“空结果”。
                 diagnostics = _append_diagnostic_warning(
@@ -1700,7 +1700,7 @@ def build_graph(
                     state["intent"],
                     limit=min(max(knowledge_limit, 1), 8),
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - guidelines are optional context
                 diagnostics = _append_diagnostic_warning(
                     diagnostics,
                     component="knowledge",
@@ -1762,7 +1762,7 @@ def build_graph(
                     analysis.model_dump() if hasattr(analysis, "model_dump") else dict(analysis)
                 )
                 analyzed.append({"image_index": index, "analysis": analysis_data})
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - record per-image vision failures
                 # Keep detailed diagnostics in server logs; do not return local paths,
                 # service URLs, or other exception details in the public response.
                 errors.append(f"image_{index}:{type(exc).__name__}")
@@ -2546,7 +2546,7 @@ def build_graph(
                         failure_reason=None,
                     )
                 return True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - required writes report their failure
                 diagnostics = _append_diagnostic_warning(
                     diagnostics,
                     component="memory",

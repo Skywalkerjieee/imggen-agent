@@ -477,7 +477,7 @@ async def _stream_graph(graph, graph_input, config) -> AsyncIterator[str]:
                     "detail": "Agent produced no state",
                 },
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - report unexpected stream failures to the client
         yield _sse(
             "error",
             {

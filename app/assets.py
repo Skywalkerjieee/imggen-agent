@@ -139,7 +139,7 @@ class FileAssetStore:
     @staticmethod
     def _safe_filename(filename: str) -> str:
         if not isinstance(filename, str):
-            raise ValueError("A filename is required")
+            raise ValueError("A filename is required")  # noqa: TRY004 - API input validation
         name = filename.replace(chr(92), chr(47)).rsplit(chr(47), 1)[-1]
         name = "".join(char for char in name if char >= " " and char != "\x7f")
         name = name.strip(" .")[:255]

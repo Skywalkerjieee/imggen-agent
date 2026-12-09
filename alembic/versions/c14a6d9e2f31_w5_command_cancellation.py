@@ -1,6 +1,8 @@
 """Add durable worker command claims and cancellation state."""
 from collections.abc import Sequence
+
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "c14a6d9e2f31"

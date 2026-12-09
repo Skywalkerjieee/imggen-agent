@@ -1,7 +1,12 @@
 import pytest
 from pydantic import ValidationError
 
-from app.api.product_routes import SessionUpdate, WorkspaceCreate, WorkspaceSplit, _set_initial_session_title
+from app.api.product_routes import (
+    SessionUpdate,
+    WorkspaceCreate,
+    WorkspaceSplit,
+    _set_initial_session_title,
+)
 from app.db.models import ConversationSession
 
 
