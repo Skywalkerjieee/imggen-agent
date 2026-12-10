@@ -84,6 +84,7 @@ class PostgresMemoryStore:
                 user_id,
                 memory_id,
                 memory_type=memory_type,
+                title=str((item.metadata or {}).get("title", ""))[:200],
                 canonical_text=item.text,
                 metadata=_metadata(item),
                 qdrant_point_id=point_id,

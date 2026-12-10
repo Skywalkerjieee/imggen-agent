@@ -368,8 +368,8 @@ def _planner_conversation_history(state: AgentState) -> list[dict[str, str]]:
     return history[-_PLANNER_HISTORY_LIMIT:]
 
 
-def _evidence_in_message(evidence: str, message: str) -> bool:
-    """Require the model's evidence to be copied from the user message."""
+def _evidence_in_context(evidence: str, message: str) -> bool:
+    """Check that extracted memory evidence is grounded in supplied turn context."""
     normalize = lambda value: " ".join(value.casefold().split())
     return bool(evidence.strip()) and normalize(evidence) in normalize(message)
 
@@ -1734,7 +1734,12 @@ def build_graph(
     async def analyze_reference_images(state: AgentState) -> dict[str, Any]:
         """Observe attached source images before prompt planning, without treating pixels as instructions."""
         request = _request_from_state(state)
-        if state.get("intent") not in {"image_edit", "image_prompt"} or not request.input_images:
+        # Explicit saves need visual evidence when the user asks to retain an attached image's style.
+        memory_analysis_requested = bool(state.get("explicit_memory_write"))
+        if (
+            state.get("intent") not in {"image_edit", "image_prompt"}
+            and not memory_analysis_requested
+        ) or not request.input_images:
             return {"reference_image_analysis": {"status": "skipped", "images": []}}
 
         analyze_reference = (
@@ -2573,20 +2578,35 @@ def build_graph(
                 return False
 
         preference_text = extract_preference_text(request.message) if explicit_write else None
+        preference_title = ""
         if explicit_write:
             extraction_status = "deterministic_fallback" if preference_text else "unavailable"
             extraction_reason: str | None = None
             extractor = getattr(llm, "extract_preference", None) if llm is not None else None
             if callable(extractor):
                 try:
-                    extracted = await extractor(request.message)
+                    extraction_context = {
+                        "conversation_history": state.get("conversation_history", [])[
+                            -_PLANNER_HISTORY_LIMIT:
+                        ],
+                        "reference_image_analysis": state.get("reference_image_analysis", {}),
+                    }
+                    extracted = await extractor(request.message, context=extraction_context)
+                    extracted_content = (
+                        extracted.content.strip() or extracted.preference_text.strip()
+                    )
+                    context_json = json.dumps(extraction_context, ensure_ascii=False)
                     if (
                         extracted.should_save
-                        and extracted.preference_text.strip()
-                        and _evidence_in_message(extracted.evidence, request.message)
+                        and extracted_content
+                        and (
+                            _evidence_in_context(extracted.evidence, request.message)
+                            or _evidence_in_context(extracted.evidence, context_json)
+                        )
                         and extracted.confidence >= 0.8
                     ):
-                        preference_text = extracted.preference_text.strip()
+                        preference_text = extracted_content
+                        preference_title = extracted.title.strip() or preference_text[:60]
                         extraction_status = "llm_extracted"
                     elif preference_text:
                         extraction_status = "deterministic_fallback"
@@ -2610,6 +2630,7 @@ def build_graph(
                     TypeError,
                     ValueError,
                 ) as exc:
+                    # Regex fallback can recover text in this message, but cannot synthesize context-backed memories.
                     extraction_status = "deterministic_fallback" if preference_text else "failed"
                     extraction_reason = "extractor_error"
                     logger.warning(
@@ -2680,6 +2701,7 @@ def build_graph(
                     session_id=state["session_id"],
                     metadata={
                         **common_metadata,
+                        "title": preference_title or preference_text[:60],
                         "memory_scope": "user_preference",
                         "source_kind": "extracted_preference",
                     },

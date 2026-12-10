@@ -500,8 +500,12 @@ test('long-term memory requests and displays semantic preferences only', async (
   })
 
   await page.goto('/memory?api=real&auth=oidc')
-  await expect(page.getByTestId('memory-list')).toContainText('共 1 条语义偏好')
+  await expect(page.getByTestId('memory-list')).toContainText('共 1 条')
   await expect(page.locator('.memory-row')).toHaveCount(1)
+  const memorySummary = (await page.locator('.memory-record-main small').innerText()).trim()
+  await page.locator('.memory-record-main').click()
+  await expect(page.getByRole('dialog')).toContainText(memorySummary)
+  await page.getByRole('button', { name: '关闭详情' }).click()
   await expect(page.locator('.memory-row')).toContainText('偏好自然光和留白')
   await expect(page.locator('.memory-row')).toContainText('语义偏好')
   await expect(page.getByTestId('memory-list')).not.toContainText('生成一张猫咪图片')

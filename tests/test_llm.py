@@ -7,6 +7,43 @@ import app.llm.client as llm_module
 from app.llm.client import LocalLLMClient
 
 
+def test_preference_extraction_uses_conversation_and_image_analysis_context() -> None:
+    client = LocalLLMClient("http://llm.test/v1", "key", "vision-chat")
+    captured: dict = {}
+
+    async def fake_chat(messages, **kwargs):
+        captured["messages"] = messages
+        captured["kwargs"] = kwargs
+        return {
+            "choices": [{
+                "message": {
+                    "content": json.dumps({
+                        "should_save": True,
+                        "title": "水彩画风特征",
+                        "content": "使用透明水彩晕染、柔和纸张纹理与低饱和配色。",
+                        "evidence": "画面呈现透明水彩晕染",
+                        "confidence": 0.94,
+                    }, ensure_ascii=False),
+                }
+            }]
+        }
+
+    client.chat = fake_chat
+    extraction = asyncio.run(client.extract_preference(
+        "把刚才分析的画风加入长期记忆",
+        context={
+            "conversation_history": [{"role": "assistant", "content": "这是透明水彩晕染的画风。"}],
+            "reference_image_analysis": {"status": "completed", "summary": "画面呈现透明水彩晕染"},
+        },
+    ))
+
+    assert extraction.should_save is True
+    assert extraction.title == "水彩画风特征"
+    assert "柔和纸张纹理" in extraction.content
+    assert "画面呈现透明水彩晕染" in captured["messages"][1]["content"]
+    assert captured["kwargs"]["response_format"] == {"type": "json_object"}
+
+
 def test_local_llm_client_parses_structured_plan(monkeypatch) -> None:
     requests: list[httpx.Request] = []
 

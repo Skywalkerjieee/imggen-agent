@@ -325,6 +325,7 @@ class MemoryRecord(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     memory_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     canonical_text: Mapped[str] = mapped_column(Text, nullable=False)
     qdrant_point_id: Mapped[UUID | None] = mapped_column(Uuid)
     memory_metadata: Mapped[dict[str, Any]] = mapped_column(

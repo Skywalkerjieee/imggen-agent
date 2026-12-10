@@ -535,22 +535,31 @@ class LocalLLMClient:
         parsed = json.loads(content) if isinstance(content, str) else content
         return KnowledgeRetrievalPlan.model_validate(parsed)
 
-    async def extract_preference(self, message: str) -> PreferenceExtraction:
-        """Extract an explicit durable preference with an auditable source span."""
+    async def extract_preference(
+        self,
+        message: str,
+        context: dict[str, Any] | None = None,
+    ) -> PreferenceExtraction:
+        """Extract a user-authorized memory grounded in the current turn context."""
+        evidence_context = {"current_request": message, **(context or {})}
         response = await self.chat(
             [
                 {
                     "role": "system",
                     "content": (
-                        "Determine whether the user explicitly stated a reusable long-term preference. "
-                        "Return JSON only with keys should_save, preference_text, evidence, confidence. "
-                        "Extract only preferences explicitly present in the message. Do not extract the "
-                        "current subject, scene, character, location, or task instructions. The evidence "
-                        "must be an exact contiguous substring of the user message. If no durable preference "
-                        "is explicit, return should_save=false with empty preference_text and evidence."
+                        "Extract a memory only because the current request explicitly authorizes adding, "
+                        "remembering, or updating durable memory. Return JSON only with keys should_save, "
+                        "title, content, evidence, confidence. Use prior conversation and image analysis "
+                        "only to resolve what the user explicitly asks to save now. In particular, when "
+                        "the user asks to analyze an image/style and then save it, summarize the supported "
+                        "analysis as a useful titled memory. Do not save a request to analyze by itself, "
+                        "temporary task details, or inferred preferences. Evidence must quote a relevant "
+                        "user instruction or observation from the supplied context. Keep title concise and "
+                        "content as a complete, reusable description. If authorization or grounded content "
+                        "is missing, return should_save=false and empty title/content/evidence."
                     ),
                 },
-                {"role": "user", "content": message},
+                {"role": "user", "content": json.dumps(evidence_context, ensure_ascii=False)},
             ],
             temperature=0,
             response_format={"type": "json_object"},

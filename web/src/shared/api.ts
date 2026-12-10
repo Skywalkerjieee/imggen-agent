@@ -191,8 +191,8 @@ export type ApiClient = {
   uploadAsset(file: File, kind?: 'input' | 'file'): Promise<Asset>
   deleteAsset(assetId: string): Promise<void>
   listMemories(query?: string): Promise<Memory[]>
-  createMemory(text: string): Promise<Memory>
-  updateMemory(memoryId: string, changes: { text?: string; enabled?: boolean }): Promise<Memory>
+  createMemory(title: string, content: string): Promise<Memory>
+  updateMemory(memoryId: string, changes: { title?: string; content?: string; enabled?: boolean }): Promise<Memory>
   setAllMemoriesEnabled(enabled: boolean): Promise<number>
   deleteMemory(memoryId: string): Promise<void>
   submitTurn(sessionId: string, input: TurnInput): Promise<Task>
@@ -486,10 +486,10 @@ function createMockApi(mode: MockMode = 'normal'): ApiClient {
       const normalized = query.trim().toLocaleLowerCase()
       return result.filter((memory) => !normalized || memory.detail.toLocaleLowerCase().includes(normalized))
     },
-    createMemory: async (text) => {
+    createMemory: async (title, content) => {
       await requireAuth(undefined)
-      const detail = text.trim()
-      const memory: Memory = { id: `mem-${Date.now()}`, kind: 'semantic', title: detail.slice(0, 60), detail, updatedAt: new Date().toISOString(), enabled: true }
+      const detail = content.trim()
+      const memory: Memory = { id: `mem-${Date.now()}`, kind: 'semantic', title: title.trim(), detail, updatedAt: new Date().toISOString(), enabled: true }
       mockMemories.unshift(memory)
       return memory
     },
@@ -497,10 +497,8 @@ function createMockApi(mode: MockMode = 'normal'): ApiClient {
       await requireAuth(undefined)
       const memory = mockMemories.find((item) => item.id === memoryId)
       if (!memory) throw new ApiError('Memory not found', 404, 'memory_not_found')
-      if (changes.text !== undefined) {
-        memory.detail = changes.text.trim()
-        memory.title = memory.detail.slice(0, 60)
-      }
+      if (changes.content !== undefined) memory.detail = changes.content.trim()
+      if (changes.title !== undefined) memory.title = changes.title.trim()
       if (changes.enabled !== undefined) memory.enabled = changes.enabled
       memory.updatedAt = new Date().toISOString()
       return { ...memory }
@@ -1147,12 +1145,12 @@ function createHttpApi(): ApiClient {
         const params = new URLSearchParams({ kind: 'preference', limit: '100' })
         if (query.trim()) params.set('query', query.trim())
         if (cursor) params.set('cursor', cursor)
-        const payload = await request<{ memories: Array<{ id: string; kind: string; text: string; enabled?: boolean; updated_at?: string }>; next_cursor?: string | null }>(`/api/memories?${params.toString()}`)
+        const payload = await request<{ memories: Array<{ id: string; kind: string; title?: string; content?: string; text: string; enabled?: boolean; updated_at?: string }>; next_cursor?: string | null }>(`/api/memories?${params.toString()}`)
         memories.push(...payload.memories.filter((memory) => memory.kind === 'preference').map((memory) => ({
           id: memory.id,
           kind: 'semantic' as const,
-          title: memory.text.slice(0, 60),
-          detail: memory.text,
+          title: memory.title || memory.text.slice(0, 60),
+          detail: memory.content || memory.text,
           updatedAt: memory.updated_at ?? '',
           enabled: memory.enabled ?? true,
         })))
@@ -1160,15 +1158,15 @@ function createHttpApi(): ApiClient {
       } while (cursor)
       return memories
     },
-    createMemory: async (text) => {
-      const payload = await request<{ memory: { id: string; kind: string; text: string; enabled?: boolean; updated_at?: string } }>('/api/memories', { method: 'POST', body: JSON.stringify({ text }) })
+    createMemory: async (title, content) => {
+      const payload = await request<{ memory: { id: string; kind: string; title?: string; content?: string; text: string; enabled?: boolean; updated_at?: string } }>('/api/memories', { method: 'POST', body: JSON.stringify({ title, content }) })
       const memory = payload.memory
-      return { id: memory.id, kind: 'semantic', title: memory.text.slice(0, 60), detail: memory.text, updatedAt: memory.updated_at ?? '', enabled: memory.enabled ?? true }
+      return { id: memory.id, kind: 'semantic', title: memory.title || memory.text.slice(0, 60), detail: memory.content || memory.text, updatedAt: memory.updated_at ?? '', enabled: memory.enabled ?? true }
     },
     updateMemory: async (memoryId, changes) => {
-      const payload = await request<{ memory: { id: string; kind: string; text: string; enabled?: boolean; updated_at?: string } }>(`/api/memories/${encodeURIComponent(memoryId)}`, { method: 'PATCH', body: JSON.stringify(changes) })
+      const payload = await request<{ memory: { id: string; kind: string; title?: string; content?: string; text: string; enabled?: boolean; updated_at?: string } }>(`/api/memories/${encodeURIComponent(memoryId)}`, { method: 'PATCH', body: JSON.stringify(changes) })
       const memory = payload.memory
-      return { id: memory.id, kind: 'semantic', title: memory.text.slice(0, 60), detail: memory.text, updatedAt: memory.updated_at ?? '', enabled: memory.enabled ?? true }
+      return { id: memory.id, kind: 'semantic', title: memory.title || memory.text.slice(0, 60), detail: memory.content || memory.text, updatedAt: memory.updated_at ?? '', enabled: memory.enabled ?? true }
     },
     setAllMemoriesEnabled: async (enabled) => (await request<{ updated: number }>('/api/memories/enabled', { method: 'PATCH', body: JSON.stringify({ enabled }) })).updated,
     deleteMemory: (memoryId) => request<void>(`/api/memories/${encodeURIComponent(memoryId)}`, { method: 'DELETE' }),

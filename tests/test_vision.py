@@ -7,7 +7,7 @@ import pytest
 
 import app.vision as vision_module
 from app.memory.store import InMemoryMemoryStore
-from app.schemas import AgentRequest
+from app.schemas import AgentRequest, PreferenceExtraction, RequestClassification
 from app.services.agent_graph import _reflection_findings, build_graph, run_agent
 from app.tools.comfyui import ComfyUITool
 from app.tools.workflow_loader import WorkflowLoader
@@ -350,6 +350,62 @@ def test_graph_analyzes_reference_before_planning_and_passes_observations() -> N
     assert state["reference_image_analysis"]["status"] == "completed"
     assert state["plan"]["planner"] == "llm"
     assert "多余肢体" in state["plan"]["negative_prompt"]
+
+
+def test_explicit_memory_write_analyzes_attached_image_for_grounded_memory() -> None:
+    order: list[str] = []
+    memory = InMemoryMemoryStore()
+
+    class MemoryWriter:
+        async def classify_request(self, **kwargs):
+            return RequestClassification(intent="general_chat", explicit_memory_write=True)
+
+        async def extract_preference(self, message, *, context):
+            order.append("extract_memory")
+            observation = context["reference_image_analysis"]["images"][0]["analysis"]
+            assert observation["visual_style"] == "illustration"
+            return PreferenceExtraction(
+                should_save=True,
+                title="插画风格",
+                content="柔和日光下的插画风格，主体与白天鹅并列。",
+                evidence=observation["visual_style"],
+                confidence=0.95,
+            )
+
+        async def plan(self, **kwargs):
+            order.append("planning")
+            return {
+                "intent": kwargs["intent"],
+                "workflow": kwargs["workflow"],
+                "response": "已整理风格并保存。",
+            }
+
+    graph = build_graph(
+        CompletedComfyUITool(),
+        memory,
+        llm=MemoryWriter(),
+        default_dry_run=True,
+        image_analyzer=CapturingReferenceAnalyzer(order),
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="分析这张图的画风并加入长期记忆",
+                input_images=["reference.png"],
+                session_id="memory-image-analysis",
+            ),
+        )
+    )
+    stored = asyncio.run(
+        memory.search("插画风格", memory_types=["semantic"], user_id="local-user")
+    )
+
+    assert order == ["reference_analysis", "planning", "extract_memory"]
+    assert state["reference_image_analysis"]["status"] == "completed"
+    assert state["status"] == "completed"
+    assert len(stored) == 1
+    assert stored[0].text == "柔和日光下的插画风格，主体与白天鹅并列。"
 
 
 def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:

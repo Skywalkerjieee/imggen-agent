@@ -52,7 +52,7 @@ class AcceptanceLLM:
             apply_saved_preferences=self.apply_saved_preferences,
         )
 
-    async def extract_preference(self, _message):
+    async def extract_preference(self, _message, *, context):
         return PreferenceExtraction(
             should_save=bool(self.preference_text),
             preference_text=self.preference_text,

@@ -258,7 +258,7 @@ def test_explicit_preference_write_failure_is_reported_as_failed() -> None:
                 retrieve_knowledge=False,
             )
 
-        async def extract_preference(self, _message):
+        async def extract_preference(self, _message, *, context):
             return PreferenceExtraction(
                 should_save=True,
                 preference_text="青绿色调",
@@ -305,7 +305,7 @@ def test_explicit_preference_write_uses_deterministic_text_if_llm_rejects_it() -
         async def classify_request(self, **_kwargs):
             return RequestClassification(intent="general_chat", explicit_memory_write=True)
 
-        async def extract_preference(self, _message):
+        async def extract_preference(self, _message, *, context):
             return PreferenceExtraction(should_save=False)
 
         async def plan(self, **kwargs):
@@ -346,7 +346,7 @@ def test_explicit_preference_write_fails_when_no_text_can_be_extracted() -> None
         async def classify_request(self, **_kwargs):
             return RequestClassification(intent="general_chat", explicit_memory_write=True)
 
-        async def extract_preference(self, _message):
+        async def extract_preference(self, _message, *, context):
             return PreferenceExtraction(should_save=False)
 
         async def plan(self, **kwargs):
