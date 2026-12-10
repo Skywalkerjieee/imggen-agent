@@ -120,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         memory,
         knowledge,
         knowledge_retriever=knowledge_retriever,
+        image_analysis_enabled=settings.image_analysis_enabled,
     )
     object_store = build_object_store(settings)
 

@@ -7,8 +7,9 @@ import pytest
 
 import app.vision as vision_module
 from app.memory.store import InMemoryMemoryStore
-from app.schemas import AgentRequest
+from app.schemas import AgentRequest, RequestClassification
 from app.services.agent_graph import _reflection_findings, build_graph, run_agent
+from app.tools.builtin import build_tool_registry
 from app.tools.comfyui import ComfyUITool
 from app.tools.workflow_loader import WorkflowLoader
 from app.vision import (
@@ -350,6 +351,81 @@ def test_graph_analyzes_reference_before_planning_and_passes_observations() -> N
     assert state["reference_image_analysis"]["status"] == "completed"
     assert state["plan"]["planner"] == "llm"
     assert "多余肢体" in state["plan"]["negative_prompt"]
+
+
+def test_general_chat_exposes_and_executes_image_analysis_tool() -> None:
+    order: list[str] = []
+    comfyui = CompletedComfyUITool()
+    comfyui.read_input_image = lambda image_path, **kwargs: b"reference"
+
+    class GeneralChatVision:
+        async def analyze_reference(self, *, image):
+            order.append("analysis")
+            assert image == b"reference"
+            return ReferenceImageAnalysis(
+                summary="A red umbrella against a rainy street.",
+                foreground="A red umbrella in the foreground.",
+                background="Rainy city street.",
+                composition="centered subject",
+                elements=[],
+                lighting_and_color="Cool blue-gray light and a red accent.",
+                visual_style="ink illustration",
+                uncertainties=[],
+                confidence=0.95,
+            )
+
+    class GeneralChatPlanner:
+        async def classify_request(self, **kwargs):
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            order.append("planning")
+            assert "image.analyze" in {tool["name"] for tool in kwargs["available_tools"]}
+            return {
+                "intent": "general_chat",
+                "workflow": kwargs["workflow"],
+                "response": "",
+                "tool_calls": [{
+                    "name": "image.analyze",
+                    "arguments": {"image_indices": [1]},
+                }],
+            }
+
+        async def summarize_tool_results(self, *, tool_results, **kwargs):
+            order.append("summary")
+            analysis = tool_results[0]["data"]["images"][0]["analysis"]
+            return f"Image style: {analysis['visual_style']}"
+
+    vision = GeneralChatVision()
+    registry = build_tool_registry(
+        comfyui,
+        InMemoryMemoryStore(),
+        image_analysis_enabled=True,
+    )
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        llm=GeneralChatPlanner(),
+        image_analyzer=vision,
+        tool_registry=registry,
+        allowed_workflows=["image_edit_qwen_2509"],
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="Describe the style in this image",
+                input_images=["reference.png"],
+                session_id="general-chat-image-analysis",
+            ),
+        )
+    )
+
+    assert order == ["planning", "analysis", "summary"]
+    assert state["intent"] == "general_chat"
+    assert state["status"] == "completed"
+    assert state["response_message"] == "Image style: ink illustration"
+    assert [call["tool"] for call in state["tool_call_results"]] == ["image.analyze"]
 
 
 def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:

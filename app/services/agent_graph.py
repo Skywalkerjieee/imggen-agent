@@ -1022,6 +1022,7 @@ _PLANNER_TOOL_NAMES = frozenset(
         "comfyui.list_workflows",
         "comfyui.check_workflow",
         "comfyui.submit",
+        "image.analyze",
         "memory.search",
         "knowledge.search",
     }
@@ -1112,6 +1113,35 @@ def _execution_tool_plan(
             except (TypeError, ValueError):
                 limit = 4
             calls.append({"name": name, "arguments": {"query": query, "limit": limit}})
+        elif name == "image.analyze":
+            # Resolve indices only against this request so the model cannot ask the tool to read arbitrary assets.
+            if plan.intent != "general_chat" or not request.input_images:
+                rejected.append(
+                    {
+                        "tool": name,
+                        "status": "rejected",
+                        "reason": "image_analysis_requires_general_chat_attachment",
+                    }
+                )
+                continue
+            raw_indices = arguments.get("image_indices", [])
+            if not isinstance(raw_indices, list) or any(
+                isinstance(index, bool)
+                or not isinstance(index, int)
+                or index < 1
+                or index > len(request.input_images)
+                for index in raw_indices
+            ):
+                rejected.append(
+                    {"tool": name, "status": "rejected", "reason": "invalid_image_indices"}
+                )
+                continue
+            if len(set(raw_indices)) != len(raw_indices):
+                rejected.append(
+                    {"tool": name, "status": "rejected", "reason": "duplicate_image_indices"}
+                )
+                continue
+            calls.append({"name": name, "arguments": {"image_indices": raw_indices}})
         elif name == "comfyui.check_workflow":
             calls.append(
                 {
@@ -2097,6 +2127,9 @@ def build_graph(
             session_id=state["session_id"],
             roles=frozenset(state.get("roles", [])),
             auth_mode=state.get("auth_mode", "disabled"),
+            # Vision is selected per user in graph_for_user; pass that exact client to the tool invocation.
+            input_images=tuple(request.input_images),
+            image_analyzer=image_analyzer,
         )
         # Explicit knowledge requests must have a real RAG route. Do not let
         # a missing registry degrade into a false successful completion.
@@ -2809,6 +2842,7 @@ def build_graph(
             in {
                 "memory.search",
                 "knowledge.search",
+                "image.analyze",
                 "comfyui.list_workflows",
                 "comfyui.check_workflow",
             }

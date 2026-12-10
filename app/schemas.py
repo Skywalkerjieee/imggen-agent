@@ -112,6 +112,22 @@ class KnowledgeSearchToolRequest(BaseModel):
         return self
 
 
+class ImageAnalyzeToolRequest(BaseModel):
+    """Select attached request images for read-only visual analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    image_indices: list[int] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def validate_indices(self) -> "ImageAnalyzeToolRequest":
+        if any(index < 1 for index in self.image_indices):
+            raise ValueError("image indices are one-based positive integers")
+        if len(set(self.image_indices)) != len(self.image_indices):
+            raise ValueError("image indices must be unique")
+        return self
+
+
 class ToolInvocationRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     arguments: dict[str, Any] = Field(default_factory=dict)

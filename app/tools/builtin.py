@@ -4,6 +4,7 @@ from app.knowledge.models import KnowledgeStore
 from app.knowledge.retrieval import KnowledgeRetriever, serialize_unique_knowledge
 from app.memory.store import MemoryStore
 from app.schemas import (
+    ImageAnalyzeToolRequest,
     KnowledgeSearchToolRequest,
     MemoryDeleteRequest,
     MemoryDeleteToolRequest,
@@ -26,6 +27,7 @@ def build_tool_registry(
     knowledge_store: KnowledgeStore | None = None,
     *,
     knowledge_retriever: KnowledgeRetriever | None = None,
+    image_analysis_enabled: bool = False,
 ) -> ToolRegistry:
     registry = ToolRegistry()
     memory = MemoryTool(memory_store)
@@ -62,6 +64,43 @@ def build_tool_registry(
 
     async def search_memory(arguments: BaseModel, context: ToolInvocationContext) -> dict:
         return await memory.search(MemorySearchToolRequest.model_validate(arguments), context)
+
+    async def analyze_images(arguments: BaseModel, context: ToolInvocationContext) -> dict:
+        request = ImageAnalyzeToolRequest.model_validate(arguments)
+        analyzer = context.image_analyzer
+        analyze_reference = getattr(analyzer, "analyze_reference", None)
+        if not callable(analyze_reference):
+            raise TypeError("Image analysis is unavailable for this request")
+        if not context.input_images:
+            raise ValueError("No image was attached to this request")
+
+        selected = request.image_indices or list(range(1, len(context.input_images) + 1))
+        invalid = [index for index in selected if index > len(context.input_images)]
+        if invalid:
+            raise ValueError("Selected image index is not attached to this request")
+
+        observations: list[dict] = []
+        errors: list[dict[str, int | str]] = []
+        for index in selected:
+            try:
+                image = comfyui.read_input_image(
+                    context.input_images[index - 1],
+                    user_id=context.user_id,
+                    allow_local_paths=context.auth_mode == "disabled",
+                )
+                result = await analyze_reference(image=image)
+                analysis = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+                observations.append({"image_index": index, "analysis": analysis})
+            except Exception as exc:  # noqa: BLE001 - report only the selected index and failure type
+                errors.append({"image_index": index, "error": type(exc).__name__})
+
+        if not observations:
+            raise RuntimeError("Image analysis failed for all selected images")
+        return {
+            "status": "partial" if errors else "completed",
+            "images": observations,
+            "errors": errors,
+        }
 
     async def search_knowledge(arguments: BaseModel, _context: ToolInvocationContext) -> dict:
         request = KnowledgeSearchToolRequest.model_validate(arguments)
@@ -105,6 +144,14 @@ def build_tool_registry(
         MemorySearchToolRequest,
         search_memory,
     )
+    # The model must not see a callable image tool when no vision backend is configured.
+    if image_analysis_enabled:
+        registry.register(
+            "image.analyze",
+            "Analyze the visible content and style of images attached to the current request.",
+            ImageAnalyzeToolRequest,
+            analyze_images,
+        )
     if retriever is not None:
         registry.register(
             "knowledge.search",
