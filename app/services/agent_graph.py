@@ -25,6 +25,7 @@ from app.memory.classifier import (
     default_importance,
     extract_preference_text,
     is_task_request,
+    requires_contextual_preference,
 )
 from app.memory.store import MemoryItem, MemoryStore
 from app.schemas import (
@@ -61,6 +62,7 @@ class AgentState(TypedDict, total=False):
     apply_saved_preferences: bool
     retrieve_knowledge: bool
     conversation_history: Annotated[list[dict[str, str]], operator.add]
+    memory_source_history: list[dict[str, str]]
     semantic_memories: list[dict[str, Any]]
     episodic_memories: list[dict[str, Any]]
     perceptual_memories: list[dict[str, Any]]
@@ -372,6 +374,37 @@ def _evidence_in_context(evidence: str, message: str) -> bool:
     """Check that extracted memory evidence is grounded in supplied turn context."""
     normalize = lambda value: " ".join(value.casefold().split())
     return bool(evidence.strip()) and normalize(evidence) in normalize(message)
+
+
+def _memory_evidence_sources(message: str, context: dict[str, Any]) -> list[str]:
+    """Return individual source passages so evidence cannot span unrelated context fields."""
+
+    sources = [message]
+    history = [
+        *(context.get("conversation_history") or []),
+        *(context.get("other_session_history") or []),
+    ]
+    if isinstance(history, list):
+        for turn in history:
+            if (
+                isinstance(turn, dict)
+                and turn.get("role") in {"user", "assistant"}
+                and isinstance(turn.get("content"), str)
+            ):
+                sources.append(turn["content"])
+
+    def add_text_values(value: Any) -> None:
+        if isinstance(value, str):
+            sources.append(value)
+        elif isinstance(value, dict):
+            for nested in value.values():
+                add_text_values(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                add_text_values(nested)
+
+    add_text_values(context.get("reference_image_analysis"))
+    return list(dict.fromkeys(source for source in sources if source.strip()))
 
 
 def _fallback_intent(request: AgentRequest) -> Intent:
@@ -2590,24 +2623,45 @@ def build_graph(
                             -_PLANNER_HISTORY_LIMIT:
                         ],
                         "reference_image_analysis": state.get("reference_image_analysis", {}),
+                        "other_session_history": state.get("memory_source_history", []),
                     }
                     extracted = await extractor(request.message, context=extraction_context)
                     extracted_content = (
                         extracted.content.strip() or extracted.preference_text.strip()
                     )
-                    context_json = json.dumps(extraction_context, ensure_ascii=False)
+                    evidence_sources = _memory_evidence_sources(
+                        request.message,
+                        extraction_context,
+                    )
+                    evidence_is_grounded = any(
+                        _evidence_in_context(extracted.evidence, source)
+                        for source in evidence_sources
+                    )
+                    requires_prior_source = requires_contextual_preference(request.message)
+                    evidence_is_contextual = any(
+                        source != request.message
+                        and _evidence_in_context(extracted.evidence, source)
+                        for source in evidence_sources
+                    )
+                    generated_style_description = (
+                        extracted.description_source == "general_knowledge"
+                        and extracted.evidence.strip() in request.message
+                        and not extraction_context.get("other_session_history")
+                    )
+                    # A memory reference cannot be grounded by quoting its save command alone.
                     if (
                         extracted.should_save
                         and extracted_content
-                        and (
-                            _evidence_in_context(extracted.evidence, request.message)
-                            or _evidence_in_context(extracted.evidence, context_json)
-                        )
+                        and evidence_is_grounded
+                        and (not requires_prior_source or evidence_is_contextual or generated_style_description)
                         and extracted.confidence >= 0.8
                     ):
                         preference_text = extracted_content
                         preference_title = extracted.title.strip() or preference_text[:60]
-                        extraction_status = "llm_extracted"
+                        memory_write["title"] = preference_title
+                        memory_write["content"] = preference_text
+                        memory_write["description_source"] = extracted.description_source
+                        extraction_status = ("llm_general_description" if generated_style_description else "llm_extracted")
                     elif preference_text:
                         extraction_status = "deterministic_fallback"
                         extraction_reason = (
@@ -2634,7 +2688,11 @@ def build_graph(
                     extraction_status = "deterministic_fallback" if preference_text else "failed"
                     extraction_reason = "extractor_error"
                     logger.warning(
-                        "Preference extraction failed; using deterministic fallback: %s", exc
+                        "Preference extraction failed request_id=%s session_id=%s; "
+                        "using deterministic fallback: %s",
+                        state.get("request_id"),
+                        state.get("session_id"),
+                        exc,
                     )
                     if not preference_text:
                         diagnostics = _append_diagnostic_warning(
@@ -2655,6 +2713,14 @@ def build_graph(
                 update_memory_write(
                     persistence_status="not_attempted",
                     failure_reason="preference_extraction_empty",
+                )
+                logger.warning(
+                    "Explicit preference extraction produced no saveable content "
+                    "request_id=%s session_id=%s extraction_status=%s extraction_reason=%s",
+                    state.get("request_id"),
+                    state.get("session_id"),
+                    extraction_status,
+                    extraction_reason or "unavailable",
                 )
                 required_write_error = "Explicit long-term memory write could not extract a preference; nothing was saved"
         task_request = state.get("intent") in _GENERATION_INTENTS and is_task_request(
@@ -2704,6 +2770,7 @@ def build_graph(
                         "title": preference_title or preference_text[:60],
                         "memory_scope": "user_preference",
                         "source_kind": "extracted_preference",
+                        "description_source": memory_write.get("description_source", "conversation"),
                     },
                 ),
                 operation="write_semantic_preference",
@@ -2921,7 +2988,19 @@ def build_graph(
             message = summarized_response or plan.get("response") or "本次请求无需调用工具。"
         memory_write = state.get("diagnostics", {}).get("memory_write") or {}
         if state.get("explicit_memory_write") and memory_write.get("persistence_status") == "saved":
-            message = "\u5df2\u4fdd\u5b58\u60a8\u63d0\u51fa\u7684\u957f\u671f\u504f\u597d\u3002"
+            content = str(memory_write.get("content") or "").strip()
+            if content:
+                title = str(memory_write.get("title") or "长期偏好")
+                description_source = memory_write.get("description_source")
+                if description_source == "general_knowledge":
+                    source_note = "根据该风格的一般特点整理如下："
+                elif description_source == "prior_assistant_analysis":
+                    source_note = "已根据此前的助手分析整理并保存："
+                else:
+                    source_note = "已根据对话中的用户描述整理并保存："
+                message = f"已将“{title}”加入长期记忆。\n\n{source_note}\n{content}"
+            else:
+                message = "已保存您提出的长期偏好。"
         return {
             "response_message": message,
             "output_images": state.get("output_images", []),

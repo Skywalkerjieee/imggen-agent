@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from app.db.repositories import DatabaseUnitOfWork, SessionRepository, TaskRepository
+from app.db.repositories import (
+    DatabaseUnitOfWork,
+    MessageRepository,
+    SessionRepository,
+    TaskRepository,
+)
 
 
 class FakeResult:
@@ -85,3 +90,19 @@ def test_session_and_task_queries_always_bind_owner() -> None:
     assert "tasks.user_id" in rendered
     assert rendered.count("tasks.user_id") >= 2
 
+
+
+def test_recent_user_history_is_owner_scoped_and_excludes_current_session() -> None:
+    session = CapturingSession()
+    owner = uuid4()
+    current_session = uuid4()
+
+    MessageRepository(session).list_recent_user_history(
+        owner,
+        exclude_session_id=current_session,
+    )
+
+    rendered = str(session.statements[-1])
+    assert "messages.user_id" in rendered
+    assert "messages.session_id" in rendered
+    assert "messages.role" in rendered

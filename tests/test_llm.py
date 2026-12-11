@@ -22,6 +22,7 @@ def test_preference_extraction_uses_conversation_and_image_analysis_context() ->
                         "title": "水彩画风特征",
                         "content": "使用透明水彩晕染、柔和纸张纹理与低饱和配色。",
                         "evidence": "画面呈现透明水彩晕染",
+                        "description_source": "prior_assistant_analysis",
                         "confidence": 0.94,
                     }, ensure_ascii=False),
                 }
@@ -39,6 +40,7 @@ def test_preference_extraction_uses_conversation_and_image_analysis_context() ->
 
     assert extraction.should_save is True
     assert extraction.title == "水彩画风特征"
+    assert extraction.description_source == "prior_assistant_analysis"
     assert "柔和纸张纹理" in extraction.content
     assert "画面呈现透明水彩晕染" in captured["messages"][1]["content"]
     assert captured["kwargs"]["response_format"] == {"type": "json_object"}

@@ -215,6 +215,73 @@ _CHINESE_DEFAULT_VALUE_CLEAN = re.compile(
     re.IGNORECASE,
 )
 
+_CHINESE_MEMORY_TARGET_OPERATION = (
+    "(?:(?:"
+    + chr(0x52a0) + chr(0x5165)
+    + "|"
+    + chr(0x6dfb) + chr(0x52a0)
+    + r")(?:到|进)?(?:长期)?记忆|(?:"
+    + chr(0x4fdd) + chr(0x5b58)
+    + "|"
+    + chr(0x5199) + chr(0x5165)
+    + r")(?:到|进)?(?:我的)?(?:长期)?记忆)"
+)
+_CHINESE_MEMORY_OPERATION = re.compile(
+    _CHINESE_MEMORY_TARGET_OPERATION,
+    re.IGNORECASE,
+)
+_CHINESE_MEMORY_DIRECTIVE = (
+    "(?:" + chr(0x5c06) + "|" + chr(0x628a) + "|" + chr(0x8bf7) + ")?"
+    + r"[^。！？\n]{0,32}?"
+    + _CHINESE_MEMORY_TARGET_OPERATION
+)
+_CHINESE_MEMORY_DESCRIPTION_VALUE = re.compile(
+    _CHINESE_MEMORY_DIRECTIVE
+    + r"[^。！？\n]{0,32}?"
+    + "(?:"
+    + chr(0x8be6) + chr(0x7ec6) + r"\s*(?:" + chr(0x7684) + r"\s*)?" + chr(0x63cf) + chr(0x8ff0)
+    + "|"
+    + chr(0x5177) + chr(0x4f53) + r"\s*(?:" + chr(0x7684) + r"\s*)?" + chr(0x63cf) + chr(0x8ff0)
+    + "|"
+    + chr(0x63cf) + chr(0x8ff0)
+    + r")\s*[:：]?\s*(?P<value>[^。！？!?\n]+)",
+    re.IGNORECASE,
+)
+_CHINESE_MEMORY_COLON_VALUE = re.compile(
+    _CHINESE_MEMORY_DIRECTIVE + r"\s*[:：]\s*(?P<value>[^。！？!?\n]+)",
+    re.IGNORECASE,
+)
+_CHINESE_MEMORY_VALUE_BEFORE_DIRECTIVE = re.compile(
+    "(?:" + chr(0x5c06) + "|" + chr(0x628a) + "|" + chr(0x8bf7) + ")?"
+    + r"\s*(?P<value>[^。！？!?，,；;:：]{2,48}?)\s*"
+    + _CHINESE_MEMORY_TARGET_OPERATION,
+    re.IGNORECASE,
+)
+_CHINESE_MEMORY_REFERENCE_CUES = (
+    chr(0x6211) + chr(0x559c) + chr(0x6b22) + chr(0x7684),  # 我喜欢的
+    chr(0x6211) + chr(0x504f) + chr(0x597d) + chr(0x7684),  # 我偏好的
+    chr(0x521a) + chr(0x624d),  # 刚才
+    chr(0x521a) + chr(0x521a),  # 刚刚
+    chr(0x4e4b) + chr(0x524d),  # 之前
+    chr(0x6b64) + chr(0x524d),  # 此前
+    chr(0x4e0a) + chr(0x9762),  # 上面
+    chr(0x4e0a) + chr(0x6587),  # 上文
+    chr(0x4e0a) + chr(0x4e00) + chr(0x8f6e),  # 上一轮
+    chr(0x8fd9) + chr(0x4e2a) + chr(0x98ce) + chr(0x683c),  # 这个风格
+    chr(0x8fd9) + chr(0x4e2a) + chr(0x753b) + chr(0x98ce),  # 这个画风
+    chr(0x8fd9) + chr(0x79cd) + chr(0x98ce) + chr(0x683c),  # 这种风格
+    chr(0x5b83),  # 它
+    "earlier",
+    "previously",
+    "above",
+)
+_CHINESE_INLINE_DESCRIPTION_CUES = (
+    chr(0x5177) + chr(0x4f53) + chr(0x63cf) + chr(0x8ff0),  # 具体描述
+    chr(0x63cf) + chr(0x8ff0) + chr(0x5982) + chr(0x4e0b),  # 描述如下
+    chr(0x7279) + chr(0x70b9) + chr(0x5982) + chr(0x4e0b),  # 特点如下
+    chr(0x98ce) + chr(0x683c) + chr(0x7279) + chr(0x70b9),  # 风格特点
+)
+
 _TASK_MARKERS = (
     chr(0x5e76) + chr(0x751f) + chr(0x6210),  # 并生成
     chr(0x751f) + chr(0x6210),  # 生成
@@ -240,6 +307,9 @@ def _trim_preference_value(value: str) -> str:
     """Remove task clauses from a preference captured from a mixed request."""
 
     cleaned = value.strip(" ：:，,；;的")
+    memory_instruction = _CHINESE_MEMORY_OPERATION.search(cleaned)
+    if memory_instruction and memory_instruction.start() > 0:
+        cleaned = cleaned[: memory_instruction.start()].rstrip(" ：:，,；;")
     marker_positions = [
         position
         for marker in _TASK_MARKERS
@@ -251,9 +321,38 @@ def _trim_preference_value(value: str) -> str:
     return cleaned.strip(" ：:，,；;")
 
 
+def requires_contextual_preference(text: str) -> bool:
+    """Identify memory commands whose requested preference must come from prior context."""
+
+    directive = _CHINESE_MEMORY_OPERATION.search(text)
+    if not directive:
+        return False
+    if _CHINESE_MEMORY_DESCRIPTION_VALUE.search(text) or _CHINESE_MEMORY_COLON_VALUE.search(text):
+        return False
+    # Inline description text can ground a write; a reference-only command must use prior context.
+    for cue in _CHINESE_INLINE_DESCRIPTION_CUES:
+        position = text.find(cue)
+        if position >= 0 and position < directive.start():
+            described = text[position + len(cue) : directive.start()].strip(" ：:，,；;")
+            described = re.sub(r"^(?:如下)?[:：\s，,；;]*", "", described)
+            if described:
+                return False
+    if chr(0x8be6) + chr(0x7ec6) + chr(0x63cf) + chr(0x8ff0) in text:
+        return True
+    return any(cue in text for cue in _CHINESE_MEMORY_REFERENCE_CUES)
+
+
 def extract_preference_text(text: str) -> str | None:
     """Extract only the reusable preference portion of an explicit request."""
 
+    for pattern in (_CHINESE_MEMORY_DESCRIPTION_VALUE, _CHINESE_MEMORY_COLON_VALUE):
+        match = pattern.search(text)
+        if match:
+            value = _trim_preference_value(match.group("value"))
+            if value:
+                return value
+    if requires_contextual_preference(text):
+        return None
     for pattern in (
         _CHINESE_REMEMBERED_PREFERENCE_VALUE,
         _CHINESE_PREFERENCE_VALUE_CLEAN,
@@ -269,6 +368,11 @@ def extract_preference_text(text: str) -> str | None:
             value = _trim_preference_value(match.group("value"))
             if value:
                 return value
+    match = _CHINESE_MEMORY_VALUE_BEFORE_DIRECTIVE.search(text)
+    if match:
+        value = _trim_preference_value(match.group("value"))
+        if value:
+            return value
     if any(pattern.search(text) for pattern in _PREFERENCE_PATTERNS):
         return text.strip()
     return None

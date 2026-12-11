@@ -267,6 +267,26 @@ class MessageRepository:
             self.session.scalars(query.order_by(Message.created_at, Message.id).limit(limit))
         )
 
+    def list_recent_user_history(
+        self,
+        user_id: UUID,
+        *,
+        exclude_session_id: UUID,
+        limit: int = 40,
+    ) -> list[Message]:
+        """Return recent owned conversation turns outside the current session."""
+        query = (
+            select(Message)
+            .where(
+                Message.user_id == user_id,
+                Message.session_id != exclude_session_id,
+                Message.role.in_(("user", "assistant")),
+            )
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(limit)
+        )
+        return list(reversed(list(self.session.scalars(query))))
+
 
 class TaskRepository:
     def __init__(self, session: Session):

@@ -1,6 +1,8 @@
 import asyncio
 from types import SimpleNamespace
 
+from langgraph.checkpoint.memory import InMemorySaver
+
 from app.api.routes import _response_from_state, health
 from app.knowledge.models import KnowledgeChunk
 from app.knowledge.store import InMemoryKnowledgeStore
@@ -11,7 +13,8 @@ from app.schemas import (
     PreferenceExtraction,
     RequestClassification,
 )
-from app.services.agent_graph import build_graph, run_agent
+from app.services.agent_graph import build_graph, new_request_diagnostics, run_agent
+from app.task_activity import make_activity
 
 
 class PlannedComfyUI:
@@ -291,6 +294,13 @@ def test_explicit_preference_write_failure_is_reported_as_failed() -> None:
     assert state["diagnostics"]["classifier"]["explicit_memory_write"] is True
     assert state["diagnostics"]["memory_write"]["extraction_status"] == "llm_extracted"
     assert state["diagnostics"]["memory_write"]["persistence_status"] == "failed"
+    activity = make_activity("save_memory", "completed", output=state)
+    assert activity["message"] == (
+        "\u957f\u671f\u504f\u597d\u5b58\u50a8\u5931\u8d25\uff0c"
+        "\u672a\u5199\u5165\u957f\u671f\u8bb0\u5fc6\u3002"
+    )
+    assert "\u957f\u671f\u8bb0\u5fc6\u5199\u5165\uff1a\u5b58\u50a8\u5931\u8d25" in activity["details"]
+    assert "\u957f\u671f\u8bb0\u5fc6\u539f\u56e0\uff1a\u8bb0\u5fc6\u5b58\u50a8\u64cd\u4f5c\u5931\u8d25" in activity["details"]
 
 
 def test_explicit_preference_write_uses_deterministic_text_if_llm_rejects_it() -> None:
@@ -339,6 +349,215 @@ def test_explicit_preference_write_uses_deterministic_text_if_llm_rejects_it() -
     )
 
 
+def test_memory_directive_extracts_described_style_when_llm_evidence_is_invalid() -> None:
+    memory = InMemoryMemoryStore()
+    message = (
+        "\u5c06\u4ee5\u4e0b\u98ce\u683c\u52a0\u5165\u957f\u671f\u8bb0\u5fc6\uff0c"
+        "\u5e76\u52a0\u4e0a\u8be6\u7ec6\u7684\u63cf\u8ff0 "
+        "\u7cbe\u7ec6\u7ebf\u7a3f\u52a0\u6c34\u5f69\u6de1\u5f69\u7684\u52a8\u6f2b\u63d2\u753b\u98ce\u683c\u3002"
+    )
+
+    class PreferenceLLM:
+        async def classify_request(self, **_kwargs):
+            return RequestClassification(intent="general_chat", explicit_memory_write=True)
+
+        async def extract_preference(self, _message, *, context):
+            return PreferenceExtraction(
+                should_save=True,
+                title="\u52a8\u6f2b\u63d2\u753b\u98ce\u683c",
+                content="\u6c34\u5f69\u52a8\u6f2b\u63d2\u753b\u98ce\u683c",
+                evidence="\u56fe\u50cf\u5206\u6790\u8bc1\u636e",
+                confidence=0.99,
+            )
+
+        async def plan(self, **kwargs):
+            return {"intent": kwargs["intent"], "response": "Preference recorded."}
+
+    state = asyncio.run(
+        run_agent(
+            build_graph(PlannedComfyUI(), memory, llm=PreferenceLLM()),
+            AgentRequest(message=message, session_id="explicit-memory-style-directive"),
+        )
+    )
+    saved = asyncio.run(
+        memory.search("\u7cbe\u7ec6\u7ebf\u7a3f", memory_types=["semantic"], user_id="local-user")
+    )
+
+    assert len(saved) == 1
+    assert saved[0].text == (
+        "\u7cbe\u7ec6\u7ebf\u7a3f\u52a0\u6c34\u5f69\u6de1\u5f69"
+        "\u7684\u52a8\u6f2b\u63d2\u753b\u98ce\u683c"
+    )
+    assert state["diagnostics"]["memory_write"]["extraction_status"] == "deterministic_fallback"
+    assert state["diagnostics"]["memory_write"]["extraction_reason"] == "model_output_invalid"
+    assert state["diagnostics"]["memory_write"]["persistence_status"] == "saved"
+
+
+def test_contextual_memory_write_uses_the_referenced_prior_description() -> None:
+    memory = InMemoryMemoryStore()
+    source_description = (
+        "\u5f31\u5316\u751a\u81f3\u53d6\u6d88\u7ebf\u7a3f\uff0c"
+        "\u8f6e\u5ed3\u7531\u8272\u5757\u8fb9\u754c\u548c\u660e\u6697\u4ea4\u754c\u5851\u9020\uff0c"
+        "\u7b14\u89e6\u65b9\u5411\u53ef\u89c1\u3002"
+    )
+
+    class ContextualPreferenceLLM:
+        async def classify_request(self, *, message, **_kwargs):
+            return RequestClassification(
+                intent="general_chat",
+                explicit_memory_write="\u957f\u671f\u8bb0\u5fc6" in message,
+            )
+
+        async def extract_preference(self, _message, *, context):
+            assert any(
+                turn.get("role") == "user" and source_description in turn.get("content", "")
+                for turn in context["conversation_history"]
+            )
+            return PreferenceExtraction(
+                should_save=True,
+                title="\u539a\u6d82\u753b\u98ce",
+                content=source_description,
+                evidence=source_description,
+                description_source="prior_assistant_analysis",
+                confidence=0.96,
+            )
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": kwargs["intent"],
+                "workflow": "memory-test-workflow",
+                "response": "\u5df2\u6574\u7406\u753b\u98ce\u7279\u70b9\u3002",
+            }
+
+    graph = build_graph(
+        PlannedComfyUI(),
+        memory,
+        llm=ContextualPreferenceLLM(),
+        checkpointer=InMemorySaver(),
+    )
+    first_message = (
+        "\u6211\u559c\u6b22\u539a\u6d82\u753b\u98ce\uff0c"
+        "\u5177\u4f53\u63cf\u8ff0\u5982\u4e0b\uff1a" + source_description
+    )
+    second_message = (
+        "\u5c06\u6211\u521a\u624d\u559c\u6b22\u7684\u539a\u6d82\u753b\u98ce"
+        "\u52a0\u5165\u957f\u671f\u8bb0\u5fc6\uff0c\u5e76\u5728\u8bb0\u5fc6\u4e2d\u8be6\u7ec6\u63cf\u8ff0\u3002"
+    )
+
+    async def run_turns():
+        await run_agent(
+            graph,
+            AgentRequest(message=first_message, session_id="contextual-memory-write"),
+        )
+        return await run_agent(
+            graph,
+            AgentRequest(message=second_message, session_id="contextual-memory-write"),
+        )
+
+    state = asyncio.run(run_turns())
+    saved = [item for item in memory._items if item.memory_type == "semantic"]
+
+    assert len(saved) == 1
+    assert saved[0].text == source_description
+    assert saved[0].metadata["title"] == "\u539a\u6d82\u753b\u98ce"
+    assert saved[0].metadata["description_source"] == "prior_assistant_analysis"
+    assert state["diagnostics"]["memory_write"]["extraction_status"] == "llm_extracted"
+    assert state["diagnostics"]["memory_write"]["persistence_status"] == "saved"
+    assert "\u6b64\u524d\u7684\u52a9\u624b\u5206\u6790" in state["response_message"]
+
+
+def test_contextual_memory_write_rejects_request_text_as_content_without_source() -> None:
+    memory = InMemoryMemoryStore()
+    message = (
+        "\u5c06\u6211\u521a\u624d\u559c\u6b22\u7684\u539a\u6d82\u753b\u98ce"
+        "\u52a0\u5165\u957f\u671f\u8bb0\u5fc6\uff0c\u5e76\u5728\u8bb0\u5fc6\u4e2d\u8be6\u7ec6\u63cf\u8ff0\u3002"
+    )
+
+    class ContextlessPreferenceLLM:
+        async def classify_request(self, **_kwargs):
+            return RequestClassification(intent="general_chat", explicit_memory_write=True)
+
+        async def extract_preference(self, _message, *, context):
+            return PreferenceExtraction(
+                should_save=True,
+                title="\u539a\u6d82\u753b\u98ce",
+                content="\u539a\u6d82\u52a8\u6f2b\u753b\u98ce",
+                evidence=message,
+                confidence=0.99,
+            )
+
+        async def plan(self, **kwargs):
+            return {"intent": kwargs["intent"], "response": "Preference recorded."}
+
+    state = asyncio.run(
+        run_agent(
+            build_graph(PlannedComfyUI(), memory, llm=ContextlessPreferenceLLM()),
+            AgentRequest(message=message, session_id="contextless-memory-write"),
+        )
+    )
+
+    assert state["status"] == "failed"
+    assert state["diagnostics"]["memory_write"]["extraction_status"] == "failed"
+    assert state["diagnostics"]["memory_write"]["persistence_status"] == "not_attempted"
+    assert memory._items == []
+
+
+def test_named_style_without_prior_history_is_introduced_and_saved() -> None:
+    memory = InMemoryMemoryStore()
+    message = "将我喜欢的厚涂画风加入长期记忆，并在记忆中详细描述。"
+
+    class StyleKnowledgeLLM:
+        async def classify_request(self, **_kwargs):
+            return RequestClassification(intent="general_chat", explicit_memory_write=True)
+
+        async def extract_preference(self, _message, *, context):
+            assert context["other_session_history"] == []
+            return PreferenceExtraction(
+                should_save=True,
+                title="厚涂画风",
+                content="厚涂画风以清晰的色块、丰富的明暗关系和可见笔触塑造体积。",
+                evidence="厚涂画风",
+                description_source="general_knowledge",
+                confidence=0.94,
+            )
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": kwargs["intent"],
+                "workflow": "memory-test-workflow",
+                "response": "",
+            }
+
+    request = AgentRequest(message=message, session_id="named-style-memory-write")
+    request_id = "named-style-memory-request"
+    graph = build_graph(PlannedComfyUI(), memory, llm=StyleKnowledgeLLM())
+    state = asyncio.run(
+        graph.ainvoke(
+            {
+                "request_id": request_id,
+                "session_id": request.session_id,
+                "user_id": "local-user",
+                "auth_mode": "disabled",
+                "roles": [],
+                "request": request.model_dump(),
+                "revision_context": None,
+                "memory_source_history": [],
+                "diagnostics": new_request_diagnostics(request_id, request.session_id),
+            },
+            config={"configurable": {"thread_id": request.session_id}},
+        )
+    )
+
+    saved = [item for item in memory._items if item.memory_type == "semantic"]
+    assert state["status"] == "completed"
+    assert len(saved) == 1
+    assert saved[0].metadata["title"] == "厚涂画风"
+    assert saved[0].metadata["description_source"] == "general_knowledge"
+    assert "厚涂画风以清晰的色块" in state["response_message"]
+    assert state["diagnostics"]["memory_write"]["extraction_status"] == (
+        "llm_general_description"
+    )
+
 def test_explicit_preference_write_fails_when_no_text_can_be_extracted() -> None:
     memory = InMemoryMemoryStore()
 
@@ -371,6 +590,14 @@ def test_explicit_preference_write_fails_when_no_text_can_be_extracted() -> None
         "\u672a\u80fd\u786e\u8ba4\u5e76\u4fdd\u5b58\u957f\u671f\u504f\u597d\uff0c"
         "\u672c\u6b21\u672a\u5199\u5165\u957f\u671f\u8bb0\u5fc6\u3002"
     )
+    activity = make_activity("save_memory", "completed", output=state)
+    assert activity["message"] == (
+        "\u672a\u80fd\u4ece\u5f53\u524d\u5bf9\u8bdd\u63d0\u53d6"
+        "\u53ef\u4fdd\u5b58\u7684\u957f\u671f\u504f\u597d\u3002"
+    )
+    assert "\u957f\u671f\u8bb0\u5fc6\u63d0\u53d6\uff1a\u63d0\u53d6\u5931\u8d25" in activity["details"]
+    assert "\u957f\u671f\u8bb0\u5fc6\u5199\u5165\uff1a\u672a\u5c1d\u8bd5\u5199\u5165" in activity["details"]
+    assert "\u957f\u671f\u8bb0\u5fc6\u539f\u56e0\uff1a\u6ca1\u6709\u63d0\u53d6\u5230\u53ef\u4fdd\u5b58\u5185\u5bb9" in activity["details"]
     assert memory._items == []
 
 

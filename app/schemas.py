@@ -168,6 +168,11 @@ class PreferenceExtraction(BaseModel):
     # Compatibility with older provider responses and test adapters.
     preference_text: str = ""
     evidence: str = ""
+    description_source: Literal[
+        "conversation",
+        "prior_assistant_analysis",
+        "general_knowledge",
+    ] = "conversation"
     confidence: float = Field(default=0, ge=0, le=1)
 
 
