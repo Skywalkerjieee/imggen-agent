@@ -353,6 +353,49 @@ def test_graph_analyzes_reference_before_planning_and_passes_observations() -> N
     assert "多余肢体" in state["plan"]["negative_prompt"]
 
 
+def test_graph_analyzes_attached_image_for_visual_question_in_general_chat() -> None:
+    order: list[str] = []
+
+    class VisualQuestionPlanner:
+        async def classify_request(self, **_kwargs):
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            order.append("planning")
+            analysis = kwargs["reference_image_analysis"]
+            assert analysis["status"] == "completed"
+            assert analysis["images"][0]["analysis"]["summary"] == (
+                "A character stands beside a white swan."
+            )
+            return {
+                "intent": kwargs["intent"],
+                "workflow": kwargs["workflow"],
+                "response": "The image shows a character beside a swan.",
+            }
+
+    graph = build_graph(
+        CompletedComfyUITool(),
+        InMemoryMemoryStore(),
+        llm=VisualQuestionPlanner(),
+        default_dry_run=True,
+        image_analyzer=CapturingReferenceAnalyzer(order),
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="What is in this picture?",
+                input_images=["reference.png"],
+                session_id="general-chat-image-analysis",
+            ),
+        )
+    )
+
+    assert order == ["reference_analysis", "planning"]
+    assert state["intent"] == "general_chat"
+    assert state["reference_image_analysis"]["status"] == "completed"
+
+
 def test_general_chat_exposes_and_executes_image_analysis_tool() -> None:
     order: list[str] = []
     comfyui = CompletedComfyUITool()
@@ -387,7 +430,7 @@ def test_general_chat_exposes_and_executes_image_analysis_tool() -> None:
                 "response": "",
                 "tool_calls": [{
                     "name": "image.analyze",
-                    "arguments": {"image_indices": [1]},
+                    "arguments": {"image_indices": [0]},
                 }],
             }
 
@@ -421,11 +464,62 @@ def test_general_chat_exposes_and_executes_image_analysis_tool() -> None:
         )
     )
 
-    assert order == ["planning", "analysis", "summary"]
+    assert order == ["reference_analysis", "planning", "analysis", "summary"]
     assert state["intent"] == "general_chat"
     assert state["status"] == "completed"
     assert state["response_message"] == "Image style: ink illustration"
     assert [call["tool"] for call in state["tool_call_results"]] == ["image.analyze"]
+
+
+def test_rejected_image_analysis_does_not_echo_unexecuted_plan_response() -> None:
+    comfyui = CompletedComfyUITool()
+    comfyui.read_input_image = lambda image_path, **kwargs: b"reference"
+
+    class Planner:
+        async def classify_request(self, **kwargs):
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": "general_chat",
+                "workflow": kwargs["workflow"],
+                "response": "我先读取这张参考图的画面内容与视觉特征。",
+                "tool_calls": [{
+                    "name": "image.analyze",
+                    "arguments": {"image_indices": [9]},
+                }],
+            }
+
+        async def summarize_tool_results(self, **kwargs):
+            raise AssertionError("a rejected tool must not be summarized as successful")
+
+    registry = build_tool_registry(
+        comfyui,
+        InMemoryMemoryStore(),
+        image_analysis_enabled=True,
+    )
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        llm=Planner(),
+        image_analyzer=object(),
+        tool_registry=registry,
+        allowed_workflows=["image_edit_qwen_2509"],
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="这张参考图属于什么风格？",
+                input_images=["reference.png"],
+                session_id="rejected-general-chat-image-analysis",
+            ),
+        )
+    )
+
+    assert state["tool_call_results"][0]["reason"] == "invalid_image_indices"
+    assert "图片分析工具未能执行" in state["response_message"]
+    assert "我先读取" not in state["response_message"]
 
 
 def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:

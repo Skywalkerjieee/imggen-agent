@@ -117,7 +117,11 @@ class ImageAnalyzeToolRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    image_indices: list[int] = Field(default_factory=list, max_length=3)
+    image_indices: list[int] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Optional one-based indices of attached images; leave empty to analyze all attached images.",
+    )
 
     @model_validator(mode="after")
     def validate_indices(self) -> "ImageAnalyzeToolRequest":

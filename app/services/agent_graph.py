@@ -1125,6 +1125,18 @@ def _execution_tool_plan(
                 )
                 continue
             raw_indices = arguments.get("image_indices", [])
+            # Vision providers often suggest zero-based indices; translate that unambiguous form
+            # only when every requested index fits the attached-image range.
+            if (
+                isinstance(raw_indices, list)
+                and raw_indices
+                and any(type(index) is int and index == 0 for index in raw_indices)
+                and all(
+                    type(index) is int and 0 <= index < len(request.input_images)
+                    for index in raw_indices
+                )
+            ):
+                raw_indices = [index + 1 for index in raw_indices]
             if not isinstance(raw_indices, list) or any(
                 isinstance(index, bool)
                 or not isinstance(index, int)
@@ -1764,7 +1776,7 @@ def build_graph(
     async def analyze_reference_images(state: AgentState) -> dict[str, Any]:
         """Observe attached source images before prompt planning, without treating pixels as instructions."""
         request = _request_from_state(state)
-        if state.get("intent") not in {"image_edit", "image_prompt"} or not request.input_images:
+        if not request.input_images:
             return {"reference_image_analysis": {"status": "skipped", "images": []}}
 
         analyze_reference = (
@@ -2847,6 +2859,14 @@ def build_graph(
                 "comfyui.check_workflow",
             }
         ]
+        image_analysis_rejected = next(
+            (
+                item
+                for item in state.get("tool_call_results", [])
+                if item.get("tool") == "image.analyze" and item.get("status") == "rejected"
+            ),
+            None,
+        )
         summarize = getattr(llm, "summarize_tool_results", None) if llm is not None else None
         if read_only_results and callable(summarize):
             try:
@@ -2922,6 +2942,8 @@ def build_graph(
             message = summarized_response or plan.get("response") or "可用工作流已列出。"
         elif intent == "workflow_check":
             message = summarized_response or plan.get("response") or "工作流检查完成。"
+        elif intent == "general_chat" and image_analysis_rejected:
+            message = "图片分析工具未能执行，因此我没有读取或判断图片内容。请重新发送图片后再试。"
         elif result.get("status") == "planned":
             # A planned result means ComfyUI was not actually submitted (for
             # example, dry-run mode). Never reuse a model-written completion
