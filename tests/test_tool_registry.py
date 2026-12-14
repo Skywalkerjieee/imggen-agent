@@ -89,3 +89,51 @@ def test_builtin_memory_tools_search_and_delete() -> None:
     assert asyncio.run(memory.search("blue", user_id="alice"))[0].id == "m2"
     assert deleted["error"] is None
     assert deleted["duration_ms"] >= 0
+
+
+def test_image_analysis_tool_is_conditional_and_reads_only_attached_assets() -> None:
+    async def run():
+        comfyui = ComfyUITool("http://comfyui.test", WorkflowLoader(WORKFLOW_DIR))
+        reads = []
+
+        def read_input_image(image_path, *, user_id, allow_local_paths):
+            reads.append((image_path, user_id, allow_local_paths))
+            return b"pixels"
+
+        class Vision:
+            async def analyze_reference(self, *, image):
+                assert image == b"pixels"
+                return {"summary": "A red umbrella in the rain", "visual_style": "ink illustration"}
+
+        comfyui.read_input_image = read_input_image
+        disabled = build_tool_registry(comfyui, InMemoryMemoryStore())
+        enabled = build_tool_registry(
+            comfyui,
+            InMemoryMemoryStore(),
+            image_analysis_enabled=True,
+        )
+        context = ToolInvocationContext(
+            "alice",
+            "request-image-analysis",
+            "session-image-analysis",
+            auth_mode="oidc",
+            input_images=("/api/assets/owned-image",),
+            image_analyzer=Vision(),
+        )
+        result = await enabled.invoke("image.analyze", {}, context)
+        invalid = await enabled.invoke(
+            "image.analyze",
+            {"image_indices": [2]},
+            context,
+        )
+        return disabled, enabled, result, invalid, reads
+
+    disabled, enabled, result, invalid, reads = asyncio.run(run())
+    assert "image.analyze" not in {tool["name"] for tool in disabled.describe()}
+    assert "image.analyze" in {tool["name"] for tool in enabled.describe()}
+    assert result["status"] == "success"
+    assert result["data"]["images"][0]["image_index"] == 1
+    assert result["data"]["images"][0]["analysis"]["visual_style"] == "ink illustration"
+    assert reads == [("/api/assets/owned-image", "alice", False)]
+    assert invalid["status"] == "error"
+    assert invalid["error"]["code"] == "tool_execution_failed"
