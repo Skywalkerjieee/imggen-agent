@@ -37,6 +37,7 @@ import {
   isRealApiMode,
   isOidcMode,
   isLocalAuthMode,
+  type ApiClient,
   type Asset,
   type Memory,
   type SessionMessage,
@@ -856,6 +857,7 @@ function App() {
     : { user: null, workspaces: [], sessions: [], assets: [], memories: [] }
   const routeContent: ReactNode = activeRoute && activeRoute.id !== 'workspace' && pageState.status === 'ready' ? (
     <PageView
+      apiClient={api}
       route={activeRoute}
       data={pageState.data}
       navigate={navigate}
@@ -1239,6 +1241,7 @@ function LoginPage({
 }
 
 function PageView({
+  apiClient,
   route,
   data,
   navigate,
@@ -1271,6 +1274,7 @@ function PageView({
   onUpdateSession,
   isRealApi,
 }: {
+  apiClient: ApiClient
   route: Route
   data: PagePayload
   navigate: (event: MouseEvent<HTMLAnchorElement>, path: string) => void
@@ -1340,7 +1344,7 @@ function PageView({
   }
 
   if (route.id === 'settings') {
-    return <SettingsPage theme={theme} onThemeChange={onThemeChange} />
+    return <SettingsPage api={apiClient} theme={theme} onThemeChange={onThemeChange} />
   }
 
   if (route.id === 'sessions') {

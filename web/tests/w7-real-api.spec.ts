@@ -19,6 +19,32 @@ async function stubAuthenticatedSession(page: import('@playwright/test').Page) {
   }))
 }
 
+test('real API tests an LLM profile with the authenticated session CSRF token', async ({ page }) => {
+  let profileTestCsrf: string | undefined
+  await stubAuthenticatedSession(page)
+  await page.route('**/api/sessions?*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }))
+  await page.route('**/api/assets?*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ assets: [], next_cursor: null }) }))
+  await page.route('**/api/memories?*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ memories: [], next_cursor: null }) }))
+  await page.route('**/api/settings/llm', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      profiles: [{ id: 'profile-w7', name: 'bailian', enabled: true, base_url: 'https://example.test/v1', model: 'deepseek-v4.1-flash', api_key_configured: true }],
+      default_llm_enabled: true,
+    }),
+  }))
+  await page.route('**/api/settings/llm/profiles/profile-w7/test', async (route) => {
+    profileTestCsrf = route.request().headers()['x-csrf-token']
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, model: 'deepseek-v4.1-flash' }) })
+  })
+
+  await page.goto('/settings?api=real&auth=oidc')
+  await page.getByRole('button', { name: '测试连接' }).click()
+
+  await expect(page.getByRole('status')).toContainText('连接成功')
+  expect(profileTestCsrf).toBe('csrf-w7-test')
+})
+
 test('real API creates a session, uploads a reference, streams a task and downloads its output', async ({ page }) => {
   const writes: Array<{ path: string; method: string; csrf?: string; body?: unknown }> = []
   let sessionExists = false
