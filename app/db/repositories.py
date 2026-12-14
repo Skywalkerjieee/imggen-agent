@@ -267,6 +267,26 @@ class MessageRepository:
             self.session.scalars(query.order_by(Message.created_at, Message.id).limit(limit))
         )
 
+    def list_recent_user_history(
+        self,
+        user_id: UUID,
+        *,
+        exclude_session_id: UUID,
+        limit: int = 40,
+    ) -> list[Message]:
+        """Return recent owned conversation turns outside the current session."""
+        query = (
+            select(Message)
+            .where(
+                Message.user_id == user_id,
+                Message.session_id != exclude_session_id,
+                Message.role.in_(("user", "assistant")),
+            )
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(limit)
+        )
+        return list(reversed(list(self.session.scalars(query))))
+
 
 class TaskRepository:
     def __init__(self, session: Session):
@@ -504,6 +524,7 @@ class MemoryRepository:
         *,
         memory_type: str,
         canonical_text: str,
+        title: str = "",
         metadata: dict[str, Any] | None = None,
         qdrant_point_id: UUID | None = None,
         memory_id: UUID | None = None,
@@ -512,6 +533,7 @@ class MemoryRepository:
             id=memory_id or uuid4(),
             user_id=user_id,
             memory_type=memory_type,
+            title=title,
             canonical_text=canonical_text,
             memory_metadata=metadata or {},
             qdrant_point_id=qdrant_point_id,
@@ -527,6 +549,7 @@ class MemoryRepository:
         *,
         memory_type: str,
         canonical_text: str,
+        title: str = "",
         metadata: dict[str, Any] | None = None,
         qdrant_point_id: UUID | None = None,
     ) -> MemoryRecord:
@@ -537,6 +560,7 @@ class MemoryRepository:
             item = MemoryRecord(id=memory_id, user_id=user_id)
             self.session.add(item)
         item.memory_type = memory_type
+        item.title = title
         item.canonical_text = canonical_text
         item.memory_metadata = metadata or {}
         item.qdrant_point_id = qdrant_point_id
@@ -576,7 +600,10 @@ class MemoryRepository:
         if memory_type is not None:
             statement = statement.where(MemoryRecord.memory_type == memory_type)
         if query:
-            statement = statement.where(MemoryRecord.canonical_text.ilike(f"%{query}%"))
+            pattern = f"%{query}%"
+            statement = statement.where(
+                or_(MemoryRecord.title.ilike(pattern), MemoryRecord.canonical_text.ilike(pattern))
+            )
         if cursor is not None:
             updated_at, memory_id = cursor
             statement = statement.where(

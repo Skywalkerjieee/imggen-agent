@@ -156,6 +156,20 @@ def activity_message(
             return "图像检查发现可改进项，已生成一次修订方案。"
         return "图像复盘完成，无需再次生成。"
     if stage == "save_memory":
+        # 显式记忆写入要区分提取与存储失败，便于定位未保存的原因。
+        diagnostics = output.get("diagnostics")
+        memory_write = diagnostics.get("memory_write") if isinstance(diagnostics, dict) else None
+        if isinstance(memory_write, dict) and memory_write.get("requested"):
+            persistence_status = memory_write.get("persistence_status")
+            if persistence_status == "saved":
+                return "长期偏好已保存。"
+            if persistence_status == "failed":
+                return "长期偏好存储失败，未写入长期记忆。"
+            if (
+                memory_write.get("extraction_status") == "failed"
+                or memory_write.get("failure_reason") == "preference_extraction_empty"
+            ):
+                return "未能从当前对话提取可保存的长期偏好。"
         return "会话记录已更新。"
     if stage == "respond":
         return "最终回复已生成。"
@@ -225,6 +239,46 @@ def activity_details(
                 if name:
                     label = status_labels.get(status, status or "已完成")
                     details.append(f"工具结果：{name}（{label}）")
+    elif stage == "save_memory":
+        diagnostics = output.get("diagnostics")
+        memory_write = diagnostics.get("memory_write") if isinstance(diagnostics, dict) else None
+        if isinstance(memory_write, dict) and memory_write.get("requested"):
+            extraction_labels = {
+                "llm_extracted": "模型提取通过",
+                "deterministic_fallback": "规则回退提取",
+                "failed": "提取失败",
+                "unavailable": "提取器不可用",
+            }
+            persistence_labels = {
+                "saved": "已保存",
+                "failed": "存储失败",
+                "not_attempted": "未尝试写入",
+                "pending": "等待写入",
+            }
+            extraction_status = str(memory_write.get("extraction_status") or "")
+            persistence_status = str(memory_write.get("persistence_status") or "")
+            if extraction_status:
+                details.append(
+                    "长期记忆提取："
+                    f"{extraction_labels.get(extraction_status, extraction_status)}"
+                )
+            if persistence_status:
+                details.append(
+                    "长期记忆写入："
+                    f"{persistence_labels.get(persistence_status, persistence_status)}"
+                )
+            reason_labels = {
+                "model_rejected": "模型未确认该内容适合保存",
+                "model_output_invalid": "提取结果未通过内容或证据校验",
+                "extractor_error": "模型提取调用失败",
+                "preference_extraction_empty": "没有提取到可保存内容",
+                "memory_write_failed": "记忆存储操作失败",
+            }
+            for key in ("extraction_reason", "failure_reason"):
+                reason = str(memory_write.get(key) or "")
+                label = reason_labels.get(reason)
+                if label:
+                    details.append(f"长期记忆原因：{label}")
     return details[:12]
 
 

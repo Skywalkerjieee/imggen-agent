@@ -900,6 +900,22 @@
   white-space: normal;
 }
 
+.memory-record-main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.memory-record-main strong { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.memory-record-main small { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.memory-record-main:hover strong { color: var(--mint-deep); }
+
 .memory-kind-label {
   justify-self: start;
   border: 1px solid var(--line);
@@ -996,10 +1012,9 @@
   font-weight: 650;
 }
 
+.memory-editor input,
 .memory-editor textarea {
   width: 100%;
-  min-height: 96px;
-  resize: vertical;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface);
@@ -1010,6 +1025,10 @@
   line-height: 1.6;
 }
 
+.memory-editor input { min-height: 38px; }
+.memory-editor textarea { min-height: 96px; resize: vertical; }
+
+.memory-editor input:focus,
 .memory-editor textarea:focus,
 .memory-search:focus-within {
   border-color: var(--mint-deep);
@@ -1032,12 +1051,28 @@
 .memory-row.is-disabled .memory-icon { opacity: .58; }
 .memory-feedback { margin: 0 0 12px; color: var(--mint-deep); font-size: 11px; }
 
+.memory-detail-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(80vh, 720px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 18px;
+  box-shadow: 0 18px 56px rgb(0 0 0 / 24%);
+}
+
+.memory-detail-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.memory-detail-header h2 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.45; }
+.memory-detail-dialog p { margin: 16px 0; color: var(--text); font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memory-detail-dialog > small { color: var(--muted); font-size: 11px; }
+
 @media (max-width: 640px) {
   .memory-toolbar { gap: 7px; }
   .memory-search { max-width: none; flex-basis: 100%; }
   .memory-data-label { margin-left: auto; }
   .memory-row { flex-wrap: wrap; gap: 8px; }
-  .memory-row .record-main { flex-basis: calc(100% - 52px); }
+  .memory-row .memory-record-main { flex-basis: calc(100% - 52px); }
   .memory-row time { margin-left: 42px; }
   .memory-toolbar-divider { display: none; }
 }

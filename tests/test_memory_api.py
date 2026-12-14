@@ -4,12 +4,24 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
+from app.api.assets_routes import MemoryCreate, MemoryUpdate
 from app.api.routes import _prepare_turn, delete_memory, organize_memory, search_memory
 from app.memory.store import InMemoryMemoryStore, MemoryItem
 from app.schemas import AgentRequest, MemoryDeleteRequest, MemoryOrganizeRequest
 from app.security.principal import RequestPrincipal
 
 LOCAL_PRINCIPAL = RequestPrincipal("local-user")
+
+
+def test_structured_memory_request_models_keep_legacy_text_compatibility() -> None:
+    structured = MemoryCreate(title="画风", content="透明水彩与低饱和配色")
+    legacy = MemoryCreate(text="透明水彩与低饱和配色")
+    update = MemoryUpdate(title="新标题", content="更新后的详细描述")
+
+    assert (structured.title, structured.content) == ("画风", "透明水彩与低饱和配色")
+    assert legacy.title == legacy.content[:60]
+    assert legacy.content == "透明水彩与低饱和配色"
+    assert update.model_fields_set == {"title", "content"}
 
 
 def test_prepare_turn_builds_revision_context_without_output_images() -> None:

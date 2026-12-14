@@ -543,22 +543,41 @@ class LocalLLMClient:
         parsed = json.loads(content) if isinstance(content, str) else content
         return KnowledgeRetrievalPlan.model_validate(parsed)
 
-    async def extract_preference(self, message: str) -> PreferenceExtraction:
-        """Extract an explicit durable preference with an auditable source span."""
+    async def extract_preference(
+        self,
+        message: str,
+        context: dict[str, Any] | None = None,
+    ) -> PreferenceExtraction:
+        """Extract a user-authorized memory grounded in the current turn context."""
+        evidence_context = {"current_request": message, **(context or {})}
         response = await self.chat(
             [
                 {
                     "role": "system",
                     "content": (
-                        "Determine whether the user explicitly stated a reusable long-term preference. "
-                        "Return JSON only with keys should_save, preference_text, evidence, confidence. "
-                        "Extract only preferences explicitly present in the message. Do not extract the "
-                        "current subject, scene, character, location, or task instructions. The evidence "
-                        "must be an exact contiguous substring of the user message. If no durable preference "
-                        "is explicit, return should_save=false with empty preference_text and evidence."
+                        "Extract a memory only because the current request explicitly authorizes adding, "
+                        "remembering, or updating durable memory. Return JSON only with keys should_save, "
+                        "title, content, evidence, description_source, confidence. Set description_source to exactly "
+                        "conversation, prior_assistant_analysis, or general_knowledge. Use prior conversation and image analysis "
+                        "only to resolve the source that the user explicitly asks to save now. For references "
+                        "such as 'the style I liked earlier', use the directly related prior user description "
+                        "with description_source=conversation, or prior assistant analysis with "
+                        "description_source=prior_assistant_analysis, and ignore unrelated turns. If no directly "
+                        "relevant prior description exists but the user explicitly names a style and asks to save it, "
+                        "provide a concise general introduction to that named style and set "
+                        "description_source=general_knowledge; cite the exact style name from the current request "
+                        "as evidence, without presenting details as prior user statements. If no named style or grounded source exists, "
+                        "return should_save=false. Do not copy memory-operation wording such as 'add this to "
+                        "memory' into title or content. The title must name the reusable preference; content "
+                        "must describe it fully using supported details, not restate the request. Do not save "
+                        "temporary task details or inferred preferences. Evidence must be one verbatim, "
+                        "contiguous quote from a single supplied source passage. The current request grants "
+                        "authorization; prior conversation or image analysis may ground the content only. "
+                        "If authorization or grounded content "
+                        "is missing, return should_save=false and empty title/content/evidence."
                     ),
                 },
-                {"role": "user", "content": message},
+                {"role": "user", "content": json.dumps(evidence_context, ensure_ascii=False)},
             ],
             temperature=0,
             response_format={"type": "json_object"},

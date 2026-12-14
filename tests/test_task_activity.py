@@ -6,7 +6,14 @@ from uuid import uuid4
 from app.api.product_routes import _task_payload
 from app.db.models import Task
 from app.task_activity import activity_message, append_activity, make_activity
-from app.worker import _invoke
+from app.worker import _history_owner_uuid, _invoke
+
+
+def test_history_owner_uuid_skips_local_principals_and_accepts_uuid_users() -> None:
+    user_id = uuid4()
+
+    assert _history_owner_uuid("local-user") is None
+    assert _history_owner_uuid(str(user_id)) == user_id
 
 
 def test_activity_summarizes_intent_plan_and_review_results() -> None:

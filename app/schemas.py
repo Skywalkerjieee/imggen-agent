@@ -180,11 +180,19 @@ class AgentPlan(BaseModel):
 
 
 class PreferenceExtraction(BaseModel):
-    """Structured, evidence-backed extraction of a durable user preference."""
+    """Structured extraction of an explicitly requested durable memory."""
 
     should_save: bool = False
+    title: str = ""
+    content: str = ""
+    # Compatibility with older provider responses and test adapters.
     preference_text: str = ""
     evidence: str = ""
+    description_source: Literal[
+        "conversation",
+        "prior_assistant_analysis",
+        "general_knowledge",
+    ] = "conversation"
     confidence: float = Field(default=0, ge=0, le=1)
 
 

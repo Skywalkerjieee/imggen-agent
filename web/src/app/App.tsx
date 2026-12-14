@@ -752,15 +752,15 @@ function App() {
       : current)
   }
 
-  async function handleCreateMemory(text: string) {
-    const memory = await api.createMemory(text)
+  async function handleCreateMemory(title: string, content: string) {
+    const memory = await api.createMemory(title, content)
     setLoadState((current) => current.status === 'ready'
       ? { ...current, data: { ...current.data, memories: [memory, ...(current.data.memories ?? []).filter((item) => item.id !== memory.id)] } }
       : current)
     return memory
   }
 
-  async function handleUpdateMemory(memoryId: string, changes: { text?: string; enabled?: boolean }) {
+  async function handleUpdateMemory(memoryId: string, changes: { title?: string; content?: string; enabled?: boolean }) {
     const memory = await api.updateMemory(memoryId, changes)
     setLoadState((current) => current.status === 'ready'
       ? { ...current, data: { ...current.data, memories: (current.data.memories ?? []).map((item) => item.id === memory.id ? memory : item) } }
@@ -1624,8 +1624,8 @@ function PageView({
   onDownloadAsset: (assetId: string) => Promise<void>
   onDeleteAsset: (assetId: string) => Promise<void>
   onDeleteMemory: (memoryId: string) => Promise<void>
-  onCreateMemory: (text: string) => Promise<Memory>
-  onUpdateMemory: (memoryId: string, changes: { text?: string; enabled?: boolean }) => Promise<Memory>
+  onCreateMemory: (title: string, content: string) => Promise<Memory>
+  onUpdateMemory: (memoryId: string, changes: { title?: string; content?: string; enabled?: boolean }) => Promise<Memory>
   onSetAllMemoriesEnabled: (enabled: boolean) => Promise<number>
   onSearchMemories: (query: string) => Promise<Memory[]>
   onUploadAsset: (file: File) => Promise<Asset>
@@ -1737,8 +1737,8 @@ function MemoryManager({
 }: {
   memories: Memory[]
   isRealApi: boolean
-  onCreate: (text: string) => Promise<Memory>
-  onUpdate: (memoryId: string, changes: { text?: string; enabled?: boolean }) => Promise<Memory>
+  onCreate: (title: string, content: string) => Promise<Memory>
+  onUpdate: (memoryId: string, changes: { title?: string; content?: string; enabled?: boolean }) => Promise<Memory>
   onDelete: (memoryId: string) => Promise<void>
   onSetAllEnabled: (enabled: boolean) => Promise<number>
   onSearch: (query: string) => Promise<Memory[]>
@@ -1746,7 +1746,8 @@ function MemoryManager({
   const semanticMemories = memories.filter((memory) => memory.kind === 'semantic')
   const [searchResults, setSearchResults] = useState<{ query: string; memories: Memory[] } | null>(null)
   const [query, setQuery] = useState('')
-  const [editor, setEditor] = useState<{ id: string | null; text: string } | null>(null)
+  const [editor, setEditor] = useState<{ id: string | null; title: string; content: string } | null>(null)
+  const [selectedMemory, setSelectedMemory] = useState<Memory | null>(null)
   const [busy, setBusy] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -1775,17 +1776,20 @@ function MemoryManager({
 
   async function saveMemory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editor?.text.trim()) return
+    if (!editor?.title.trim() || !editor.content.trim()) return
     setBusy(true)
     setError(null)
     setFeedback(null)
     try {
       if (editor.id) {
-        await onUpdate(editor.id, { text: editor.text.trim() })
+        const updated = await onUpdate(editor.id, { title: editor.title.trim(), content: editor.content.trim() })
+        setSearchResults((current) => current
+          ? { ...current, memories: current.memories.map((item) => item.id === updated.id ? updated : item) }
+          : null)
         setFeedback('记忆已更新。')
       } else {
-        const created = await onCreate(editor.text.trim())
-        if (query.trim() && created.detail.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) {
+        const created = await onCreate(editor.title.trim(), editor.content.trim())
+        if (query.trim() && `${created.title} ${created.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) {
           setSearchResults((current) => current?.query === query.trim()
             ? { ...current, memories: [created, ...current.memories.filter((item) => item.id !== created.id)] }
             : current)
@@ -1848,29 +1852,31 @@ function MemoryManager({
       <div className="memory-toolbar">
         <label className="memory-search"><Search size={16} aria-hidden="true" /><input aria-label="查询长期记忆" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索记忆内容" /></label>
         <span className="memory-count">共 {items.length} 条</span>
-        <button className="secondary-action" type="button" onClick={() => { setEditor({ id: null, text: '' }); setError(null) }}><Plus size={15} aria-hidden="true" />新增记忆</button>
+        <button className="secondary-action" type="button" onClick={() => { setEditor({ id: null, title: '', content: '' }); setError(null) }}><Plus size={15} aria-hidden="true" />新增记忆</button>
         <span className="memory-toolbar-divider" />
         <button className="memory-text-action" type="button" disabled={busy || !semanticMemories.length} onClick={() => void setAllEnabled(true)}>全部启用</button>
         <button className="memory-text-action" type="button" disabled={busy || !semanticMemories.length} onClick={() => void setAllEnabled(false)}>全部禁用</button>
         <span className="memory-data-label">{isRealApi ? '真实数据' : '模拟数据'}</span>
       </div>
       {editor && <form className="memory-editor" onSubmit={(event) => void saveMemory(event)}>
-        <label htmlFor="memory-editor-text">{editor.id ? '编辑记忆' : '新增长期记忆'}</label>
-        <textarea id="memory-editor-text" autoFocus maxLength={10000} value={editor.text} onChange={(event) => setEditor({ ...editor, text: event.target.value })} placeholder="输入需要长期保留的偏好或规则" />
-        <div className="memory-editor-footer"><span>{editor.text.length}/10000</span><button className="secondary-action" type="button" disabled={busy} onClick={() => setEditor(null)}>取消</button><button className="primary-action" type="submit" disabled={busy || !editor.text.trim()}>{busy ? '保存中…' : '保存'}</button></div>
+        <label htmlFor="memory-editor-title">{editor.id ? '编辑记忆' : '新增长期记忆'}</label>
+        <input id="memory-editor-title" autoFocus maxLength={200} value={editor.title} onChange={(event) => setEditor({ ...editor, title: event.target.value })} placeholder="记忆标题" />
+        <textarea id="memory-editor-content" maxLength={10000} value={editor.content} onChange={(event) => setEditor({ ...editor, content: event.target.value })} placeholder="描述需要长期保留的偏好或规则" />
+        <div className="memory-editor-footer"><span>{editor.content.length}/10000</span><button className="secondary-action" type="button" disabled={busy} onClick={() => setEditor(null)}>取消</button><button className="primary-action" type="submit" disabled={busy || !editor.title.trim() || !editor.content.trim()}>{busy ? '保存中…' : '保存'}</button></div>
       </form>}
       {error && <div className="error-panel" role="alert"><CircleAlert size={16} aria-hidden="true" /><span>{error}</span></div>}
       {feedback && <div className="memory-feedback" role="status">{feedback}</div>}
       {items.length ? <div className="record-list">{items.map((memory) => (
         <div className={`record-row memory-row${memory.enabled === false ? ' is-disabled' : ''}`} key={memory.id}>
           <span className="memory-icon"><BrainCircuit size={18} aria-hidden="true" /></span>
-          <div className="record-main"><strong>{memory.title}</strong><small>{memory.detail}</small><span className="memory-kind-label">语义偏好</span></div>
+          <button className="memory-record-main" type="button" onClick={() => setSelectedMemory(memory)} aria-label={`查看记忆 ${memory.title}`}><strong>{memory.title}</strong><small>{memory.detail}</small><span className="memory-kind-label">语义偏好</span></button>
           <time>{memory.updatedAt}</time>
           <label className="memory-toggle" title={memory.enabled === false ? '启用记忆' : '禁用记忆'}><input type="checkbox" aria-label={`${memory.enabled === false ? '启用' : '禁用'}记忆 ${memory.title}`} checked={memory.enabled !== false} disabled={busy || busyId === memory.id} onChange={() => void toggleMemory(memory)} /><span /></label>
-          <button className="download-icon-button" type="button" aria-label={`编辑记忆 ${memory.title}`} title="编辑记忆" disabled={busy || busyId === memory.id} onClick={() => { setEditor({ id: memory.id, text: memory.detail }); setError(null) }}><Pencil size={15} aria-hidden="true" /></button>
+          <button className="download-icon-button" type="button" aria-label={`编辑记忆 ${memory.title}`} title="编辑记忆" disabled={busy || busyId === memory.id} onClick={() => { setEditor({ id: memory.id, title: memory.title, content: memory.detail }); setError(null) }}><Pencil size={15} aria-hidden="true" /></button>
           <button className="download-icon-button danger-action" type="button" aria-label={`删除记忆 ${memory.title}`} title="删除记忆" disabled={busy || busyId === memory.id} onClick={() => void removeMemory(memory)}><Trash2 size={15} aria-hidden="true" /></button>
         </div>
       ))}</div> : <EmptyState label={query.trim() ? '没有匹配的记忆' : '还没有保存的记忆'} />}
+      {selectedMemory && <div className="workspace-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedMemory(null) }}><section className="memory-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="memory-detail-title"><div className="memory-detail-header"><h2 id="memory-detail-title">{selectedMemory.title}</h2><button className="icon-button" type="button" aria-label="关闭详情" onClick={() => setSelectedMemory(null)}><X size={18} aria-hidden="true" /></button></div><p>{selectedMemory.detail}</p><small>更新于 {selectedMemory.updatedAt}</small></section></div>}
     </div>
   )
 }

@@ -42,17 +42,23 @@ class MemoryRequest(BaseModel):
 
 
 class MemoryCreate(MemoryRequest):
-    text: str = Field(min_length=1, max_length=10000)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    content: str | None = Field(default=None, min_length=1, max_length=10000)
+    text: str | None = Field(default=None, min_length=1, max_length=10000)
 
     @model_validator(mode="after")
     def normalize_text(self) -> MemoryCreate:
-        self.text = self.text.strip()
-        if not self.text:
-            raise ValueError("Memory text must not be blank")
+        self.title = self.title.strip() if self.title else None
+        self.content = (self.content or self.text or "").strip()
+        if not self.content:
+            raise ValueError("Memory content must not be blank")
+        self.title = self.title or self.content[:60]
         return self
 
 
 class MemoryUpdate(MemoryRequest):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    content: str | None = Field(default=None, min_length=1, max_length=10000)
     text: str | None = Field(default=None, min_length=1, max_length=10000)
     enabled: StrictBool | None = None
 
@@ -60,12 +66,12 @@ class MemoryUpdate(MemoryRequest):
     def validate_changes(self) -> MemoryUpdate:
         if not self.model_fields_set:
             raise ValueError("At least one memory field must be provided")
-        if "text" in self.model_fields_set:
-            if self.text is None:
-                raise ValueError("Memory text must not be null")
-            self.text = self.text.strip()
-            if not self.text:
-                raise ValueError("Memory text must not be blank")
+        for field in ("title", "content", "text"):
+            if field in self.model_fields_set:
+                value = getattr(self, field)
+                if value is None or not value.strip():
+                    raise ValueError(f"Memory {field} must not be blank")
+                setattr(self, field, value.strip())
         if "enabled" in self.model_fields_set and self.enabled is None:
             raise ValueError("Memory enabled must not be null")
         return self
@@ -80,6 +86,8 @@ def _memory_response(record) -> dict:
     return {
         "id": str(record.id),
         "kind": record.memory_type,
+        "title": record.title or record.canonical_text[:60],
+        "content": record.canonical_text,
         "text": record.canonical_text,
         "metadata": metadata.get("source_metadata", {}),
         "enabled": bool(metadata.get("enabled", True)),
@@ -99,7 +107,7 @@ async def _sync_memory_projection(request: Request, record, external_user_id: st
         memory_type="semantic",
         user_id=external_user_id,
         enabled=bool(metadata.get("enabled", True)),
-        metadata=metadata.get("source_metadata", {}),
+        metadata={**metadata.get("source_metadata", {}), "title": record.title},
         created_at=record.created_at or datetime.now(UTC),
     )
     try:
@@ -304,8 +312,9 @@ async def create_memory(
             user_id,
             memory_id=memory_id,
             memory_type="preference",
-            canonical_text=body.text,
-            metadata={"enabled": True, "source_metadata": {"source": "user"}},
+            title=body.title,
+            canonical_text=body.content,
+            metadata={"enabled": True, "source_metadata": {"source": "user", "title": body.title}},
             qdrant_point_id=point_id,
         )
     await _sync_memory_projection(request, record, principal.user_id)
@@ -360,8 +369,10 @@ async def update_memory(
         record = MemoryRepository(db).get_owned(user_id, memory_id)
         if record is None or record.memory_type != "preference":
             raise HTTPException(status_code=404, detail="Memory was not found")
-        if "text" in body.model_fields_set:
-            record.canonical_text = body.text
+        if "title" in body.model_fields_set:
+            record.title = body.title
+        if "content" in body.model_fields_set or "text" in body.model_fields_set:
+            record.canonical_text = body.content or body.text
         if "enabled" in body.model_fields_set:
             metadata = dict(record.memory_metadata or {})
             metadata["enabled"] = body.enabled

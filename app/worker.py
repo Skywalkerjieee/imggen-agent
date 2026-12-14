@@ -37,6 +37,14 @@ celery_app.conf.update(
 STALE_AFTER = timedelta(minutes=2)
 
 
+def _history_owner_uuid(user_id: str) -> UUID | None:
+    """Return the database user ID when the principal uses UUID identifiers."""
+    try:
+        return UUID(user_id)
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def _run_selector(coro):
     loop = asyncio.SelectorEventLoop()
     asyncio.set_event_loop(loop)
@@ -585,6 +593,17 @@ async def process_task(command_id: UUID, task_id: UUID, command_payload: dict):
                 require_confirmation=data.get("require_confirmation", True),
             )
             request, revision = await _prepare_turn(graph, request, agent_user_id)
+            # Owner scoping keeps other users' history out of memory extraction.
+            # Local development principals (for example, "local-user") have no
+            # UUID-backed message owner, so continue without cross-session history.
+            prior_messages = []
+            history_owner_id = _history_owner_uuid(agent_user_id)
+            if history_owner_id is not None:
+                with factory() as db:
+                    prior_messages = MessageRepository(db).list_recent_user_history(
+                        history_owner_id,
+                        exclude_session_id=UUID(session_id),
+                    )
             request_id = data["agent_request_id"]
             graph_input = {
                 "request_id": request_id,
@@ -594,6 +613,10 @@ async def process_task(command_id: UUID, task_id: UUID, command_payload: dict):
                 "auth_mode": data.get("auth_mode", "disabled"),
                 "roles": data.get("roles", []),
                 "request": request.model_dump(),
+                "memory_source_history": [
+                    {"role": item.role, "content": item.content}
+                    for item in prior_messages
+                ],
                 "revision_context": revision,
                 "diagnostics": new_request_diagnostics(request_id, session_id),
             }

@@ -1144,9 +1144,11 @@ def test_explicit_mixed_request_saves_separate_preference_and_episode() -> None:
                 explicit_memory_write=True,
             )
 
-        async def extract_preference(self, _message):
+        async def extract_preference(self, _message, *, context):
             return PreferenceExtraction(
                 should_save=True,
+                title="Blue-hour palette",
+                content="blue-hour, low-saturation, cinematic lighting",
                 preference_text="blue-hour, low-saturation, cinematic lighting",
                 evidence="blue-hour, low-saturation, cinematic lighting",
                 confidence=0.96,
@@ -1303,7 +1305,7 @@ def test_applying_saved_preference_does_not_write_semantic_memory() -> None:
                 explicit_memory_write=False,
             )
 
-        async def extract_preference(self, _message):
+        async def extract_preference(self, _message, *, context):
             raise AssertionError("extraction must not run without explicit write intent")
 
         async def plan(self, **kwargs):
