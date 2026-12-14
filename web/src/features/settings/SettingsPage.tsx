@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LoaderCircle, Moon, Pencil, PlugZap, Plus, RotateCcw, Save, Sun, Trash2, X } from 'lucide-react'
-import { getApiClient, type UserLLMProfile, type UserLLMSettings } from '../../shared/api'
+import type { ApiClient, UserLLMProfile, UserLLMSettings } from '../../shared/api'
 
 type ThemeId = 'dark' | 'light'
-const api = getApiClient()
-function LLMSettingsPanel() {
+function LLMSettingsPanel({ api }: { api: ApiClient }) {
   const [settings, setSettings] = useState<UserLLMSettings | null>(null)
   const [editingId, setEditingId] = useState<string | null | undefined>(undefined)
   const [name, setName] = useState('')
@@ -41,7 +40,7 @@ function LLMSettingsPanel() {
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [applySettings])
+  }, [api, applySettings])
 
   function startCreate() {
     setName('')
@@ -212,7 +211,7 @@ function LLMSettingsPanel() {
   )
 }
 
-export function SettingsPage({ theme, onThemeChange }: { theme: ThemeId; onThemeChange: (theme: ThemeId) => void }) {
+export function SettingsPage({ api, theme, onThemeChange }: { api: ApiClient; theme: ThemeId; onThemeChange: (theme: ThemeId) => void }) {
   return (
     <div className="page-body settings-page" data-testid="settings-page">
       <section className="settings-section" aria-labelledby="appearance-title">
@@ -234,7 +233,7 @@ export function SettingsPage({ theme, onThemeChange }: { theme: ThemeId; onTheme
           </button>
         </div>
       </section>
-      <LLMSettingsPanel />
+      <LLMSettingsPanel api={api} />
     </div>
   )
 }
