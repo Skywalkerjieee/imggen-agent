@@ -16,6 +16,9 @@ class ToolInvocationContext:
     session_id: str
     roles: frozenset[str] = frozenset()
     auth_mode: str = "disabled"
+    input_images: tuple[str, ...] = ()
+    image_analyzer: Any | None = None
+    reference_image_analysis: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -1022,6 +1022,7 @@ _PLANNER_TOOL_NAMES = frozenset(
         "comfyui.list_workflows",
         "comfyui.check_workflow",
         "comfyui.submit",
+        "image.analyze",
         "memory.search",
         "knowledge.search",
     }
@@ -1112,6 +1113,47 @@ def _execution_tool_plan(
             except (TypeError, ValueError):
                 limit = 4
             calls.append({"name": name, "arguments": {"query": query, "limit": limit}})
+        elif name == "image.analyze":
+            # Resolve indices only against this request so the model cannot ask the tool to read arbitrary assets.
+            if plan.intent != "general_chat" or not request.input_images:
+                rejected.append(
+                    {
+                        "tool": name,
+                        "status": "rejected",
+                        "reason": "image_analysis_requires_general_chat_attachment",
+                    }
+                )
+                continue
+            raw_indices = arguments.get("image_indices", [])
+            # Vision providers often suggest zero-based indices; translate that unambiguous form
+            # only when every requested index fits the attached-image range.
+            if (
+                isinstance(raw_indices, list)
+                and raw_indices
+                and any(type(index) is int and index == 0 for index in raw_indices)
+                and all(
+                    type(index) is int and 0 <= index < len(request.input_images)
+                    for index in raw_indices
+                )
+            ):
+                raw_indices = [index + 1 for index in raw_indices]
+            if not isinstance(raw_indices, list) or any(
+                isinstance(index, bool)
+                or not isinstance(index, int)
+                or index < 1
+                or index > len(request.input_images)
+                for index in raw_indices
+            ):
+                rejected.append(
+                    {"tool": name, "status": "rejected", "reason": "invalid_image_indices"}
+                )
+                continue
+            if len(set(raw_indices)) != len(raw_indices):
+                rejected.append(
+                    {"tool": name, "status": "rejected", "reason": "duplicate_image_indices"}
+                )
+                continue
+            calls.append({"name": name, "arguments": {"image_indices": raw_indices}})
         elif name == "comfyui.check_workflow":
             calls.append(
                 {
@@ -1387,6 +1429,7 @@ async def classify_intent(
                 message=request.message,
                 input_images=request.input_images,
                 conversation_history=classifier_history,
+                reference_image_analysis=state.get("reference_image_analysis", {}),
             )
             if isinstance(classified, str):
                 # Compatibility for custom classifier adapters that predate
@@ -1456,7 +1499,6 @@ async def classify_intent(
         "tool_result": {},
         "tool_call_results": [],
         "output_images": [],
-        "reference_image_analysis": {},
         "image_analysis": {},
         "reflection_attempt": 0,
         "reflection_history": [],
@@ -1732,9 +1774,9 @@ def build_graph(
         }
 
     async def analyze_reference_images(state: AgentState) -> dict[str, Any]:
-        """Observe attached source images before prompt planning, without treating pixels as instructions."""
+        """Analyze every attached image before classifying the request."""
         request = _request_from_state(state)
-        if state.get("intent") not in {"image_edit", "image_prompt"} or not request.input_images:
+        if not request.input_images:
             return {"reference_image_analysis": {"status": "skipped", "images": []}}
 
         analyze_reference = (
@@ -1743,7 +1785,14 @@ def build_graph(
             else None
         )
         if not callable(analyze_reference):
-            return {"reference_image_analysis": {"status": "disabled", "images": []}}
+            return {
+                "reference_image_analysis": {
+                    "status": "disabled",
+                    "images": [],
+                    "reference_images_count": len(request.input_images),
+                    "analyzed_images_count": 0,
+                }
+            }
 
         analyzed: list[dict[str, Any]] = []
         errors: list[str] = []
@@ -1777,12 +1826,6 @@ def build_graph(
         }
         if errors:
             report["errors"] = errors
-        if not complete:
-            return {
-                "reference_image_analysis": report,
-                "status": "failed",
-                "error": "Reference image analysis failed",
-            }
         return {"reference_image_analysis": report}
 
     async def plan_task(state: AgentState) -> dict[str, Any]:
@@ -1994,6 +2037,19 @@ def build_graph(
             }
 
         request = _request_from_state(state)
+        reference_status = state.get("reference_image_analysis", {}).get("status")
+        if request.input_images and reference_status == "failed" and state["intent"] in _GENERATION_INTENTS:
+            # Editing from an unreadable source would submit an ungrounded prompt to ComfyUI.
+            return {
+                "plan_review": {
+                    "reviewer": "deterministic",
+                    "status": "blocked",
+                    "repairs": [],
+                    "issues": ["reference_image_analysis_unavailable"],
+                },
+                "status": "failed",
+                "error": "Reference image analysis failed",
+            }
         plan = AgentPlan.model_validate(state["plan"])
         reviewed_plan, report = review_agent_plan(
             plan,
@@ -2007,6 +2063,13 @@ def build_graph(
             default_dry_run,
             state.get("knowledge_queries", []),
         )
+        if request.input_images and reference_status == "failed":
+            # An unsuccessful preflight must not be repeated in this same turn.
+            rejected_calls.extend(
+                {"tool": call["name"], "status": "rejected", "reason": "reference_analysis_unavailable"}
+                for call in proposed_calls if call["name"] == "image.analyze"
+            )
+            proposed_calls = [call for call in proposed_calls if call["name"] != "image.analyze"]
         reviewed_plan = reviewed_plan.model_copy(
             update={"tool_calls": [PlannedToolCall.model_validate(call) for call in proposed_calls]}
         )
@@ -2097,6 +2160,10 @@ def build_graph(
             session_id=state["session_id"],
             roles=frozenset(state.get("roles", [])),
             auth_mode=state.get("auth_mode", "disabled"),
+            # Vision is selected per user in graph_for_user; pass that exact client to the tool invocation.
+            input_images=tuple(request.input_images),
+            image_analyzer=image_analyzer,
+            reference_image_analysis=state.get("reference_image_analysis", {}),
         )
         # Explicit knowledge requests must have a real RAG route. Do not let
         # a missing registry degrade into a false successful completion.
@@ -2513,6 +2580,16 @@ def build_graph(
     async def save_memory(state: AgentState) -> dict[str, Any]:
         request = _request_from_state(state)
         diagnostics = dict(state.get("diagnostics", {}))
+        if state.get("error") == "Reference image analysis failed":
+            # A failed source observation cannot ground a durable visual preference.
+            if state.get("explicit_memory_write"):
+                diagnostics["memory_write"] = {
+                    "requested": True,
+                    "extraction_status": "not_attempted",
+                    "persistence_status": "not_attempted",
+                    "failure_reason": "reference_analysis_unavailable",
+                }
+            return {"diagnostics": diagnostics}
         explicit_write = bool(state.get("explicit_memory_write"))
         memory_write = dict(diagnostics.get("memory_write") or {})
         memory_write.setdefault("requested", explicit_write)
@@ -2775,6 +2852,8 @@ def build_graph(
                 and memory_write.get("persistence_status") != "saved"
             ):
                 message = "\u672a\u80fd\u786e\u8ba4\u5e76\u4fdd\u5b58\u957f\u671f\u504f\u597d\uff0c\u672c\u6b21\u672a\u5199\u5165\u957f\u671f\u8bb0\u5fc6\u3002"
+                if state.get("reference_image_analysis", {}).get("status") == "failed":
+                    message = "图像分析失败，您可以重新上传图片后再试。" + message
                 return {
                     "response_message": message,
                     "status": "failed",
@@ -2786,8 +2865,8 @@ def build_graph(
             message = (
                 "\u77e5\u8bc6\u5e93\u68c0\u7d22\u5931\u8d25\uff0c\u672a\u80fd\u5b8c\u6210\u67e5\u8be2\u3002"
                 if state.get("intent") == "knowledge_search"
-                else "\u53c2\u8003\u56fe\u5206\u6790\u5931\u8d25\uff0c\u5c1a\u672a\u89c4\u5212\u6216\u63d0\u4ea4\u56fe\u50cf\u3002\u8bf7\u68c0\u67e5\u53c2\u8003\u56fe\u6587\u4ef6\u548c\u89c6\u89c9\u6a21\u578b\u670d\u52a1\u540e\u91cd\u8bd5\u3002"
-                if reference_analysis.get("status") == "failed"
+                else "图像分析失败，您可以重新上传图片后再试。本次未提交图像生成或编辑任务。"
+                if reference_analysis.get("status") in {"failed", "disabled"}
                 else "\u4efb\u52a1\u6267\u884c\u5931\u8d25\u3002"
             )
             return {
@@ -2809,10 +2888,22 @@ def build_graph(
             in {
                 "memory.search",
                 "knowledge.search",
+                "image.analyze",
                 "comfyui.list_workflows",
                 "comfyui.check_workflow",
             }
         ]
+        image_analysis_rejected = next(
+            (
+                item
+                for item in state.get("tool_call_results", [])
+                if item.get("tool") == "image.analyze" and item.get("status") == "rejected"
+            ),
+            None,
+        )
+        reference_analysis_failed = (
+            state.get("reference_image_analysis", {}).get("status") == "failed"
+        )
         summarize = getattr(llm, "summarize_tool_results", None) if llm is not None else None
         if read_only_results and callable(summarize):
             try:
@@ -2888,6 +2979,12 @@ def build_graph(
             message = summarized_response or plan.get("response") or "可用工作流已列出。"
         elif intent == "workflow_check":
             message = summarized_response or plan.get("response") or "工作流检查完成。"
+        elif intent == "general_chat" and image_analysis_rejected and not reference_analysis_failed:
+            message = "图片分析工具未能执行，因此我没有读取或判断图片内容。请重新发送图片后再试。"
+        elif reference_analysis_failed and intent in _GENERATION_INTENTS:
+            message = (
+                "图像分析失败，您可以重新上传图片后再试。本次未提交图像生成或编辑任务。"
+            )
         elif result.get("status") == "planned":
             # A planned result means ComfyUI was not actually submitted (for
             # example, dry-run mode). Never reuse a model-written completion
@@ -2899,7 +2996,16 @@ def build_graph(
             message = summarized_response or plan.get("response") or "本次请求无需调用工具。"
         memory_write = state.get("diagnostics", {}).get("memory_write") or {}
         if state.get("explicit_memory_write") and memory_write.get("persistence_status") == "saved":
-            message = "\u5df2\u4fdd\u5b58\u60a8\u63d0\u51fa\u7684\u957f\u671f\u504f\u597d\u3002"
+            message = "已保存您提出的长期偏好。"
+        reference_analysis = state.get("reference_image_analysis", {})
+        if reference_analysis.get("status") in {"failed", "disabled"} and not (
+            reference_analysis_failed and intent in _GENERATION_INTENTS
+        ):
+            message = (
+                "图像分析失败，您可以重新上传图片后再试。以下内容仅根据文字要求处理，"
+                "不包含对图片内容的判断。\n\n"
+                + message
+            )
         return {
             "response_message": message,
             "output_images": state.get("output_images", []),
@@ -2910,10 +3016,6 @@ def build_graph(
 
     async def classify_request(state: AgentState) -> dict[str, Any]:
         return await classify_intent(state, llm, workflow_allowlist)
-
-    def route_after_reference_analysis(state: AgentState) -> str:
-        # Do not plan from incomplete source-image observations or persist the failed turn.
-        return "respond" if state.get("error") else "plan_task"
 
     graph = StateGraph(AgentState)
     graph.add_node("classify_intent", _instrument_node("classify_intent", classify_request))
@@ -2930,14 +3032,10 @@ def build_graph(
     graph.add_node("reflect_output", _instrument_node("reflect_output", reflect_output))
     graph.add_node("save_memory", _instrument_node("save_memory", save_memory))
     graph.add_node("respond", _instrument_node("respond", respond))
-    graph.add_edge(START, "classify_intent")
+    graph.add_edge(START, "analyze_reference_images")
+    graph.add_edge("analyze_reference_images", "classify_intent")
     graph.add_edge("classify_intent", "retrieve_context")
-    graph.add_edge("retrieve_context", "analyze_reference_images")
-    graph.add_conditional_edges(
-        "analyze_reference_images",
-        route_after_reference_analysis,
-        {"plan_task": "plan_task", "respond": "respond"},
-    )
+    graph.add_edge("retrieve_context", "plan_task")
     graph.add_edge("plan_task", "review_task")
     graph.add_conditional_edges(
         "review_task",

@@ -7,8 +7,9 @@ import pytest
 
 import app.vision as vision_module
 from app.memory.store import InMemoryMemoryStore
-from app.schemas import AgentRequest
+from app.schemas import AgentRequest, RequestClassification
 from app.services.agent_graph import _reflection_findings, build_graph, run_agent
+from app.tools.builtin import build_tool_registry
 from app.tools.comfyui import ComfyUITool
 from app.tools.workflow_loader import WorkflowLoader
 from app.vision import (
@@ -308,6 +309,11 @@ def test_graph_analyzes_reference_before_planning_and_passes_observations() -> N
     order: list[str] = []
 
     class CapturingPlanner:
+        async def classify_request(self, **_kwargs):
+            order.append("classification")
+            assert _kwargs["reference_image_analysis"]["status"] == "completed"
+            return RequestClassification(intent="image_edit")
+
         async def plan(self, **kwargs):
             order.append("planning")
             assert kwargs["reference_image_analysis"]["status"] == "completed"
@@ -346,27 +352,213 @@ def test_graph_analyzes_reference_before_planning_and_passes_observations() -> N
         )
     )
 
-    assert order == ["reference_analysis", "planning"]
+    assert order == ["reference_analysis", "classification", "planning"]
     assert state["reference_image_analysis"]["status"] == "completed"
     assert state["plan"]["planner"] == "llm"
     assert "多余肢体" in state["plan"]["negative_prompt"]
 
 
-def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:
+def test_graph_analyzes_attached_image_for_visual_question_in_general_chat() -> None:
+    order: list[str] = []
+
+    class VisualQuestionPlanner:
+        async def classify_request(self, **_kwargs):
+            order.append("classification")
+            assert _kwargs["reference_image_analysis"]["status"] == "completed"
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            order.append("planning")
+            analysis = kwargs["reference_image_analysis"]
+            assert analysis["status"] == "completed"
+            assert analysis["images"][0]["analysis"]["summary"] == (
+                "A character stands beside a white swan."
+            )
+            return {
+                "intent": kwargs["intent"],
+                "workflow": kwargs["workflow"],
+                "response": "The image shows a character beside a swan.",
+            }
+
+    graph = build_graph(
+        CompletedComfyUITool(),
+        InMemoryMemoryStore(),
+        llm=VisualQuestionPlanner(),
+        default_dry_run=True,
+        image_analyzer=CapturingReferenceAnalyzer(order),
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="What is in this picture?",
+                input_images=["reference.png"],
+                session_id="general-chat-image-analysis",
+            ),
+        )
+    )
+
+    assert order == ["reference_analysis", "classification", "planning"]
+    assert state["intent"] == "general_chat"
+    assert state["reference_image_analysis"]["status"] == "completed"
+
+
+def test_general_chat_exposes_and_executes_image_analysis_tool() -> None:
+    order: list[str] = []
+    comfyui = CompletedComfyUITool()
+    comfyui.read_input_image = lambda image_path, **kwargs: b"reference"
+
+    class GeneralChatVision:
+        async def analyze_reference(self, *, image):
+            order.append("analysis")
+            assert image == b"reference"
+            return ReferenceImageAnalysis(
+                summary="A red umbrella against a rainy street.",
+                foreground="A red umbrella in the foreground.",
+                background="Rainy city street.",
+                composition="centered subject",
+                elements=[],
+                lighting_and_color="Cool blue-gray light and a red accent.",
+                visual_style="ink illustration",
+                uncertainties=[],
+                confidence=0.95,
+            )
+
+    class GeneralChatPlanner:
+        async def classify_request(self, **kwargs):
+            order.append("classification")
+            assert kwargs["reference_image_analysis"]["status"] == "completed"
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            order.append("planning")
+            assert "image.analyze" in {tool["name"] for tool in kwargs["available_tools"]}
+            return {
+                "intent": "general_chat",
+                "workflow": kwargs["workflow"],
+                "response": "",
+                "tool_calls": [{
+                    "name": "image.analyze",
+                    "arguments": {"image_indices": [0]},
+                }],
+            }
+
+        async def summarize_tool_results(self, *, tool_results, **kwargs):
+            order.append("summary")
+            analysis = tool_results[0]["data"]["images"][0]["analysis"]
+            return f"Image style: {analysis['visual_style']}"
+
+    vision = GeneralChatVision()
+    registry = build_tool_registry(
+        comfyui,
+        InMemoryMemoryStore(),
+        image_analysis_enabled=True,
+    )
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        llm=GeneralChatPlanner(),
+        image_analyzer=vision,
+        tool_registry=registry,
+        allowed_workflows=["image_edit_qwen_2509"],
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="Describe the style in this image",
+                input_images=["reference.png"],
+                session_id="general-chat-image-analysis",
+            ),
+        )
+    )
+
+    assert order == ["analysis", "classification", "planning", "summary"]
+    assert state["intent"] == "general_chat"
+    assert state["status"] == "completed"
+    assert "Image style: ink illustration" in state["response_message"]
+    assert [call["tool"] for call in state["tool_call_results"]] == ["image.analyze"]
+
+
+def test_rejected_image_analysis_does_not_echo_unexecuted_plan_response() -> None:
+    comfyui = CompletedComfyUITool()
+    comfyui.read_input_image = lambda image_path, **kwargs: b"reference"
+
+    class Planner:
+        async def classify_request(self, **kwargs):
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": "general_chat",
+                "workflow": kwargs["workflow"],
+                "response": "我先读取这张参考图的画面内容与视觉特征。",
+                "tool_calls": [{
+                    "name": "image.analyze",
+                    "arguments": {"image_indices": [9]},
+                }],
+            }
+
+        async def summarize_tool_results(self, **kwargs):
+            raise AssertionError("a rejected tool must not be summarized as successful")
+
+    registry = build_tool_registry(
+        comfyui,
+        InMemoryMemoryStore(),
+        image_analysis_enabled=True,
+    )
+    graph = build_graph(
+        comfyui,
+        InMemoryMemoryStore(),
+        llm=Planner(),
+        image_analyzer=object(),
+        tool_registry=registry,
+        allowed_workflows=["image_edit_qwen_2509"],
+    )
+    state = asyncio.run(
+        run_agent(
+            graph,
+            AgentRequest(
+                message="这张参考图属于什么风格？",
+                input_images=["reference.png"],
+                session_id="rejected-general-chat-image-analysis",
+            ),
+        )
+    )
+
+    assert state["tool_call_results"][0]["reason"] == "invalid_image_indices"
+    assert "图片分析工具未能执行" in state["response_message"]
+    assert "我先读取" not in state["response_message"]
+
+
+def test_reference_analysis_failure_allows_independent_text_response() -> None:
     memory = InMemoryMemoryStore()
+    order: list[str] = []
 
     class FailingReferenceAnalyzer:
         async def analyze_reference(self, **kwargs):
             raise RuntimeError("sensitive local path: D:/private/reference.png")
 
-    class PlannerThatMustNotRun:
+    class Planner:
+        async def classify_request(self, **kwargs):
+            order.append("classification")
+            assert kwargs["input_images"] == ["reference.png"]
+            assert kwargs["reference_image_analysis"]["status"] == "failed"
+            return RequestClassification(intent="general_chat")
+
         async def plan(self, **kwargs):
-            raise AssertionError("planning must stop after reference analysis fails")
+            order.append("planning")
+            assert kwargs["reference_image_analysis"]["status"] == "failed"
+            return {
+                "intent": "general_chat",
+                "workflow": kwargs["workflow"],
+                "response": "I can answer the text-only part without inspecting the image.",
+            }
 
     graph = build_graph(
         CompletedComfyUITool(),
         memory,
-        llm=PlannerThatMustNotRun(),
+        llm=Planner(),
         default_dry_run=True,
         allowed_workflows=["image_edit_qwen_2509"],
         image_analyzer=FailingReferenceAnalyzer(),
@@ -375,8 +567,8 @@ def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:
         run_agent(
             graph,
             AgentRequest(
-                message="Edit the background and preserve the subject.",
-                workflow="image_edit_qwen_2509",
+                message="Also, explain how image editing workflows work in general.",
+                workflow=None,
                 input_images=["reference.png"],
                 dry_run=True,
                 session_id="reference-analysis-failure",
@@ -384,12 +576,102 @@ def test_reference_analysis_failure_stops_planning_and_memory_writes() -> None:
         )
     )
 
-    assert state["status"] == "failed"
+    assert state["status"] == "completed"
+    assert order == ["classification", "planning"]
     assert state["reference_image_analysis"]["status"] == "failed"
     assert state["reference_image_analysis"]["errors"] == ["image_1:RuntimeError"]
-    assert state["error"] == "Reference image analysis failed"
     assert "D:/private/reference.png" not in json.dumps(state)
+    assert "图像分析失败，您可以重新上传图片后再试" in state["response_message"]
+    assert "I can answer the text-only part" in state["response_message"]
     assert memory._items == []
+
+
+def test_failed_reference_analysis_blocks_image_edit_without_saving_memory() -> None:
+    class FailingVision:
+        async def analyze_reference(self, **_kwargs):
+            raise RuntimeError("private local path")
+
+    class EditPlanner:
+        async def classify_request(self, **kwargs):
+            assert kwargs["reference_image_analysis"]["status"] == "failed"
+            return RequestClassification(intent="image_edit", explicit_memory_write=True)
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": "image_edit",
+                "workflow": kwargs["workflow"],
+                "prompt": "Change the image background.",
+                "input_images": kwargs["input_images"],
+            }
+
+    class NoSubmissionComfyUI(CompletedComfyUITool):
+        async def submit(self, **_kwargs):
+            raise AssertionError("Cannot submit an image edit without a source observation")
+
+    memory = InMemoryMemoryStore()
+    graph = build_graph(
+        NoSubmissionComfyUI(),
+        memory,
+        llm=EditPlanner(),
+        image_analyzer=FailingVision(),
+        default_dry_run=False,
+        allowed_workflows=["image_edit_qwen_2509"],
+    )
+    state = asyncio.run(run_agent(graph, AgentRequest(
+        message="Edit the background and remember this image's style.",
+        input_images=["reference.png"],
+        workflow="image_edit_qwen_2509",
+        dry_run=False,
+    )))
+
+    assert state["status"] == "failed"
+    assert state["plan_review"]["issues"] == ["reference_image_analysis_unavailable"]
+    assert "图像分析失败，您可以重新上传图片" in state["response_message"]
+    assert "private local path" not in json.dumps(state)
+    assert memory._items == []
+
+
+def test_failed_analysis_does_not_retry_vision_tool_during_text_chat() -> None:
+    calls = 0
+
+    class FailingVision:
+        async def analyze_reference(self, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise RuntimeError("image unavailable")
+
+    class ChatPlanner:
+        async def classify_request(self, **kwargs):
+            assert kwargs["reference_image_analysis"]["status"] == "failed"
+            return RequestClassification(intent="general_chat")
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": "general_chat",
+                "workflow": kwargs["workflow"],
+                "response": "I can answer the separate text question.",
+                "tool_calls": [{"name": "image.analyze", "arguments": {"image_indices": [0]}}],
+            }
+
+    comfyui = CompletedComfyUITool()
+    memory = InMemoryMemoryStore()
+    graph = build_graph(
+        comfyui,
+        memory,
+        llm=ChatPlanner(),
+        image_analyzer=FailingVision(),
+        tool_registry=build_tool_registry(comfyui, memory, image_analysis_enabled=True),
+    )
+    state = asyncio.run(run_agent(graph, AgentRequest(
+        message="Tell me about the image; also explain how editing works.",
+        input_images=["reference.png"],
+    )))
+
+    assert state["status"] == "completed"
+    assert calls == 1
+    assert state["tool_call_results"][0]["reason"] == "reference_analysis_unavailable"
+    assert "图像分析失败，您可以重新上传图片" in state["response_message"]
+    assert "I can answer the separate text question." in state["response_message"]
 
 
 def test_local_vision_client_normalizes_legacy_null_anatomy_fields(monkeypatch) -> None:
