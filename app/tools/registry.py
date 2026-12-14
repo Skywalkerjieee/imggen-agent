@@ -18,6 +18,7 @@ class ToolInvocationContext:
     auth_mode: str = "disabled"
     input_images: tuple[str, ...] = ()
     image_analyzer: Any | None = None
+    reference_image_analysis: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

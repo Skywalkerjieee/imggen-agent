@@ -82,6 +82,17 @@ def build_tool_registry(
         observations: list[dict] = []
         errors: list[dict[str, int | str]] = []
         for index in selected:
+            cached = next(
+                (
+                    item
+                    for item in (context.reference_image_analysis or {}).get("images", [])
+                    if item.get("image_index") == index
+                ),
+                None,
+            )
+            if cached:
+                observations.append(cached)
+                continue
             try:
                 image = comfyui.read_input_image(
                     context.input_images[index - 1],
