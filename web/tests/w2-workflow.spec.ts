@@ -121,13 +121,16 @@ test('task API failures are visible and recoverable', async ({ page }) => {
 
 test('Enter sends, Shift+Enter inserts a newline, accepted text clears, and the last image stays visible', async ({ page }) => {
   await page.goto('/')
+  await expect(page.getByTestId('confirmation-toggle')).toHaveCSS('background-color', 'rgb(57, 124, 76)')
   const prompt = page.getByTestId('prompt-input')
+  const conversation = page.locator('.conversation-scroll')
   const firstTurn = '生成一张晴天海边的产品主视觉'
   await page.getByTestId('confirmation-toggle').uncheck()
   await prompt.fill(firstTurn)
   await expect(page.getByTestId('submit-task')).toBeEnabled()
   await prompt.press('Enter')
   await expect(page.getByTestId('task-result')).toBeVisible({ timeout: 8000 })
+  await expect.poll(() => conversation.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(56)
   await expect(prompt).toHaveValue('')
   await expect(page.locator('.preview-canvas.has-result')).toBeVisible()
 
@@ -143,6 +146,18 @@ test('Enter sends, Shift+Enter inserts a newline, accepted text clears, and the 
   await expect(page.getByTestId('active-user-message')).toContainText('请补充任务说明')
   await expect(page.locator('.conversation-scroll .user-message').filter({ hasText: firstTurn })).toHaveCount(1)
   await expect(page.locator('.conversation-scroll .user-message')).toHaveCount(2)
+  await conversation.evaluate((element) => {
+    const filler = document.createElement('div')
+    filler.dataset.testScrollFiller = 'true'
+    filler.style.height = '1200px'
+    element.append(filler)
+    element.scrollTop = 0
+    element.dispatchEvent(new Event('scroll'))
+  })
+  await page.getByTestId('confirm-task').click()
+  await expect(page.getByTestId('task-result')).toBeVisible({ timeout: 8000 })
+  await expect.poll(() => conversation.evaluate((element) => element.scrollTop)).toBe(0)
+  await conversation.evaluate((element) => element.querySelector('[data-test-scroll-filler]')?.remove())
   await expect(page.locator('.preview-canvas.has-result')).toBeVisible()
   await expect(page.locator('.asset-list-item.is-selected')).toBeVisible()
 })

@@ -53,6 +53,7 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   let eventCount = 0
   let uploadedAsset = false
   let outputAsset = false
+  let hideSavedAsset = false
   const assetDeleteRequests: string[] = []
 
   await stubAuthenticatedSession(page)
@@ -124,7 +125,7 @@ test('real API creates a session, uploads a reference, streams a task and downlo
       await route.fulfill({ status: 200, contentType: 'image/png', headers: { 'Content-Disposition': "inline; filename*=UTF-8''spring-result.png" }, body: pngBytes })
       return
     }
-    if (url.pathname === '/api/assets/ast-library-1') {
+    if (url.pathname === '/api/assets/ast-library-1' && !hideSavedAsset) {
       await route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes })
       return
     }
@@ -132,7 +133,7 @@ test('real API creates a session, uploads a reference, streams a task and downlo
       await route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes })
       return
     }
-    const listed = [{ id: 'ast-library-1', kind: 'input', filename: 'saved-reference.png', content_type: 'image/png', size_bytes: pngBytes.length, created_at: '2026-12-01T09:00:00Z', download_path: '/api/assets/ast-library-1' }]
+    const listed = hideSavedAsset ? [] : [{ id: 'ast-library-1', kind: 'input', filename: 'saved-reference.png', content_type: 'image/png', size_bytes: pngBytes.length, created_at: '2026-12-01T09:00:00Z', download_path: '/api/assets/ast-library-1' }]
     if (uploadedAsset) listed.push({ id: 'ast-reference-1', kind: 'input', filename: 'reference.png', content_type: 'image/png', size_bytes: pngBytes.length, created_at: '2026-12-02T09:00:00Z', download_path: '/api/assets/ast-reference-1' })
     if (outputAsset) listed.push({ id: 'ast-output-1', kind: 'output', filename: 'spring-result.png', content_type: 'image/png', size_bytes: pngBytes.length, created_at: '2026-12-02T09:02:00Z', download_path: '/api/assets/ast-output-1', task_id: 'task-w7-1' })
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ assets: listed, next_cursor: null }) })
@@ -177,6 +178,8 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   await page.getByTestId('add-reference').click()
   await expect(page.getByTestId('reference-picker')).toBeVisible()
   await page.getByTestId('reference-upload-input').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: pngBytes })
+  await expect(page.getByTestId('reference-picker-selected')).toBeVisible()
+  await expect(page.getByTestId('reference-picker-selected')).toContainText('reference.png')
   const referenceAttachment = page.getByTestId('reference-attachment-preview')
   await expect(referenceAttachment).toContainText('reference.png')
   await expect.poll(() => referenceAttachment.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
@@ -199,11 +202,34 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   expect(assetDeleteRequests).toEqual([])
   await page.getByTestId('add-reference').click()
   const referencePicker = page.getByTestId('reference-picker')
+  const referencePickerBackdrop = referencePicker.locator('..')
+  const uploadButton = referencePicker.getByRole('button', { name: '本地上传' })
+  const closeButton = referencePicker.getByRole('button', { name: '关闭参考图选择' })
+  await expect(referencePickerBackdrop).toHaveAttribute('data-theme', 'dark')
+  await expect(closeButton).toHaveCSS('background-color', 'rgb(37, 42, 39)')
+  await expect(uploadButton).toHaveCSS('background-color', 'rgb(37, 42, 39)')
   await expect(referencePicker.getByTestId('reference-picker-card')).toHaveCount(2)
   const savedReferenceCard = referencePicker.getByTestId('reference-picker-card').filter({ hasText: 'saved-reference.png' })
   await expect(referencePicker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(savedReferenceCard.locator('.reference-picker-selection-mark')).toBeVisible()
   await expect(savedReferenceCard.locator('.reference-picker-selection-mark')).not.toHaveClass(/is-selected/)
+  const pickerThumbSize = await page.evaluate(() => window.matchMedia('(max-width: 620px)').matches ? '112px' : '148px')
+  await expect(savedReferenceCard.locator('.reference-picker-image-wrap')).toHaveCSS('height', pickerThumbSize)
+  await expect(referencePicker.locator('.reference-picker-grid')).toHaveCSS('overflow-y', 'auto')
+  const selectionMark = savedReferenceCard.locator('.reference-picker-selection-mark')
+  await expect(selectionMark).toHaveCSS('background-color', 'rgb(37, 42, 39)')
+  await expect(selectionMark).toHaveCSS('border-top-color', 'rgb(86, 97, 90)')
+  await referencePickerBackdrop.evaluate((element) => element.setAttribute('data-theme', 'light'))
+  await expect(closeButton).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(uploadButton).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(selectionMark).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(selectionMark).toHaveCSS('border-top-color', 'rgb(200, 212, 203)')
+  await referencePickerBackdrop.evaluate((element) => element.setAttribute('data-theme', 'dark'))
+  await expect(selectionMark).toHaveCSS('background-color', 'rgb(37, 42, 39)')
+  await selectionMark.click()
+  await expect(selectionMark).toHaveCSS('background-color', 'rgb(57, 124, 76)')
+  await expect(selectionMark).toHaveCSS('border-top-color', 'rgb(57, 124, 76)')
+  await selectionMark.click()
   const imageBox = await savedReferenceCard.locator('.reference-picker-image-wrap').boundingBox()
   const metadataBox = await savedReferenceCard.locator('.reference-picker-card-copy').boundingBox()
   const selectBox = await savedReferenceCard.locator('.reference-picker-select').boundingBox()
@@ -212,7 +238,6 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   expect(selectBox).not.toBeNull()
   expect(imageBox!.y + imageBox!.height).toBeLessThanOrEqual(metadataBox!.y + 1)
   expect(metadataBox!.y + metadataBox!.height).toBeLessThanOrEqual(selectBox!.y + 1)
-  const selectionMark = savedReferenceCard.locator('.reference-picker-selection-mark')
   await selectionMark.click()
   await expect(selectionMark).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('image-lightbox')).toHaveCount(0)
@@ -227,6 +252,7 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   await expect(savedReferenceCard.locator('.reference-picker-selection-mark')).toHaveClass(/is-selected/)
   await referencePicker.getByRole('button', { name: '选择参考图 reference.png' }).click()
   await expect(referencePicker).toContainText('已选 2/3')
+  await expect(referencePicker.getByTestId('reference-picker-selected').locator('.reference-picker-selected-item')).toHaveCount(2)
   await page.getByTestId('reference-picker-done').click()
   await expect(referenceAttachment).toContainText('reference.png')
   await expect(referenceAttachment).toContainText('saved-reference.png')
@@ -237,6 +263,14 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   await expect(sentMessage).toContainText('把这张产品图改成春日庭院风格')
   await expect(sentMessage.getByRole('img', { name: 'reference.png', exact: true })).toBeVisible()
   await expect(sentMessage.getByRole('img', { name: 'saved-reference.png', exact: true })).toBeVisible()
+  await expect(sentMessage.locator('.message-attachments')).toBeVisible()
+  expect(await sentMessage.evaluate((element) => [...element.children].findIndex((child) => child.classList.contains('message-attachments')))
+    .toBeLessThan(await sentMessage.evaluate((element) => [...element.children].findIndex((child) => child.classList.contains('user-message-bubble'))))
+  await sentMessage.getByRole('button', { name: '放大查看 reference.png' }).click()
+  const attachmentLightbox = page.getByTestId('image-lightbox')
+  await expect(attachmentLightbox).toBeVisible()
+  await attachmentLightbox.locator('.image-lightbox-stage').click({ position: { x: 10, y: 10 } })
+  await expect(attachmentLightbox).toHaveCount(0)
   await expect.poll(() => sentMessage.getByRole('img', { name: 'reference.png', exact: true }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
   await expect(page.getByTestId('task-plan')).toBeVisible()
   await expect(page.getByTestId('task-activity')).toContainText('重写后提示词：春日庭院中的产品主视觉')
@@ -298,12 +332,15 @@ test('real API creates a session, uploads a reference, streams a task and downlo
     options: { require_confirmation: true },
   })
   expect(writes.find((write) => write.path.endsWith('/confirm'))?.body).toEqual({ approved: true })
+  hideSavedAsset = true
   await page.goto('/?api=real&auth=oidc&session=ses-w7-1')
   await page.reload()
   const restoredMessage = page.locator('.conversation-scroll .user-message').first()
   await expect(restoredMessage.getByRole('img', { name: 'reference.png', exact: true })).toBeVisible()
   await expect.poll(() => restoredMessage.getByRole('img', { name: 'reference.png', exact: true }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1)
-  await expect(restoredMessage.getByRole('img', { name: 'saved-reference.png', exact: true })).toBeVisible()
+  await expect(restoredMessage.locator('.message-attachment.is-missing')).toContainText('图像不存在')
+  await expect(restoredMessage.locator('.message-attachment.is-missing .missing-image-notice')).toBeVisible()
+  await expect(page.getByRole('region', { name: '用户上传图像' }).locator('.asset-list-item').filter({ hasText: 'saved-reference.png' }).locator('.asset-list-thumb.is-unavailable')).toBeVisible()
 })
 
 test('OIDC login without real API mode clearly identifies mocked business data', async ({ page }) => {

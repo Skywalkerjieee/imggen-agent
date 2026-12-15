@@ -10,6 +10,7 @@ import {
   Expand,
   Folder,
   FolderPlus,
+  ImageOff,
   Images,
   LogOut,
   LayoutDashboard,
@@ -59,6 +60,7 @@ import './App.css'
 type RouteId = 'workspace' | 'sessions' | 'assets' | 'memory' | 'settings'
 type Route = { id: RouteId; path: string; label: string; group: string; icon: LucideIcon }
 type SelectedReference = { asset: Asset; previewUrl: string }
+type WorkspaceAsset = Asset & { unavailable?: boolean }
 
 const routes: Route[] = [
   { id: 'workspace', path: '/', label: '创作工作区', group: '工作区', icon: LayoutDashboard },
@@ -148,28 +150,42 @@ async function createImageThumbnail(file: File): Promise<string> {
 
 function UserMessageBubble({
   message,
+  assets,
+  onViewImage,
   dataTestId,
 }: {
   message: SessionMessage
+  assets: Asset[]
+  onViewImage: (target: LightboxTarget) => void
   dataTestId?: string
 }) {
+  const availableAssetIds = new Set(assets.map((asset) => asset.id))
   return (
     <div className="user-message" data-testid={dataTestId}>
+      {message.attachments?.length ? (
+        <div className="message-attachments" aria-label="已发送的参考图">
+          {message.attachments.map((attachment) => {
+            const missing = !availableAssetIds.has(attachment.id)
+            return <div className={`message-attachment${missing ? ' is-missing' : ''}`} key={attachment.id} title={attachment.name}>
+              {missing ? <div className="missing-image-notice"><ImageOff size={18} aria-hidden="true" /><span>图像不存在</span></div> : <MessageAttachmentPreview attachment={attachment} onViewImage={onViewImage} />}
+              <small>{attachment.name}</small>
+            </div>
+          })}
+        </div>
+      ) : null}
       <div className="user-message-bubble">
         <span className="user-message-text">{message.content}</span>
-        {message.attachments?.length ? (
-          <div className="message-attachments" aria-label="已发送的参考图">
-            {message.attachments.map((attachment) => (
-              <div className="message-attachment" key={attachment.id} title={attachment.name}>
-                <img src={attachment.previewUrl} alt={attachment.name} />
-                <small>{attachment.name}</small>
-              </div>
-            ))}
-          </div>
-        ) : null}
       </div>
     </div>
   )
+}
+
+function MessageAttachmentPreview({ attachment, onViewImage }: { attachment: SessionMessageAttachment; onViewImage: (target: LightboxTarget) => void }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return <div className="missing-image-notice"><ImageOff size={18} aria-hidden="true" /><span>图像不存在</span></div>
+  return <button type="button" aria-label={`放大查看 ${attachment.name}`} onClick={() => onViewImage({ src: attachment.previewUrl, alt: attachment.name })}>
+    <img src={attachment.previewUrl} alt={attachment.name} onError={() => setFailed(true)} />
+  </button>
 }
 
 function MarkdownBody({ content }: { content: string }) {
@@ -215,7 +231,7 @@ function AssistantMarkdownMessage({
   useEffect(() => {
     if (!stream) return
     const scroller = messageRef.current?.closest('.conversation-scroll') as HTMLElement | null
-    if (scroller) scroller.scrollTop = scroller.scrollHeight
+    if (scroller && scroller.dataset.followLatest !== 'false') scroller.scrollTop = scroller.scrollHeight
   }, [stream, visibleLength])
 
   useEffect(() => {
@@ -1491,7 +1507,7 @@ function WorkspaceHome({
     && message.id !== activeTaskUserMessage?.id
     && message.id !== activeTaskAssistantMessage?.id
   ))
-  const sessionFileMap = new Map<string, Asset>()
+  const sessionFileMap = new Map<string, WorkspaceAsset>()
   for (const message of sessionMessages) {
     for (const attachment of message.attachments ?? []) {
       const existing = assets.find((asset) => asset.id === attachment.id)
@@ -1502,7 +1518,8 @@ function WorkspaceHome({
         updatedAt: message.createdAt,
         size: '',
         contentType: 'image/*',
-        downloadPath: attachment.previewUrl,
+        downloadPath: undefined,
+        unavailable: true,
       })
     }
   }
@@ -1527,6 +1544,8 @@ function WorkspaceHome({
     isRealApiMode() || selectedPreview?.downloadPath?.startsWith('blob:') || selectedPreview?.downloadPath?.startsWith('data:')
   )
   const conversationScrollRef = useRef<HTMLDivElement>(null)
+  const followLatestRef = useRef(true)
+  const [failedAssetIds, setFailedAssetIds] = useState<Set<string>>(() => new Set())
   const showBackdrop = leftOpen || rightOpen
   const isRoutePage = !activeRoute || activeRoute.id !== 'workspace'
 
@@ -1554,9 +1573,18 @@ function WorkspaceHome({
   }, [])
 
   useEffect(() => {
+    followLatestRef.current = true
+    if (conversationScrollRef.current) conversationScrollRef.current.dataset.followLatest = 'true'
+  }, [selectedSessionId])
+
+  useEffect(() => {
     const conversation = conversationScrollRef.current
-    if (conversation) conversation.scrollTop = conversation.scrollHeight
-  }, [activeTask?.id, sessionMessages, workflowState.status])
+    if (conversation && followLatestRef.current) conversation.scrollTop = conversation.scrollHeight
+  }, [activeTask, sessionMessages, workflowState.status])
+
+  function markAssetUnavailable(assetId: string) {
+    setFailedAssetIds((current) => new Set(current).add(assetId))
+  }
 
   function beginResize(side: 'left' | 'right', event: ReactPointerEvent<HTMLDivElement>) {
     if (!window.matchMedia('(min-width: 1101px)').matches) return
@@ -1648,9 +1676,13 @@ function WorkspaceHome({
               <div><h1>{selectedSession?.title ?? '新建创作'}</h1><p>图像创作 · {selectedSession?.id ?? '尚未选择会话'}</p></div>
               <span className="session-state"><span className={`conversation-status ${selectedSession?.status ?? 'queued'}`} />{selectedSession ? statusLabel(selectedSession.status) : '新任务'}</span>
             </header>
-            <div className="conversation-scroll" ref={conversationScrollRef}>
+            <div className="conversation-scroll" ref={conversationScrollRef} data-follow-latest="true" onScroll={(event) => {
+              const element = event.currentTarget
+              followLatestRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 56
+              element.dataset.followLatest = String(followLatestRef.current)
+            }}>
                   {historyMessages.map((message, index) => {
-                    if (message.role === 'user') return <UserMessageBubble key={message.id} message={message} />
+                    if (message.role === 'user') return <UserMessageBubble key={message.id} message={message} assets={assets} onViewImage={onViewImage} />
                     const messageTask = message.taskId
                       ? sessionTasks.find((task) => task.id === message.taskId)
                       : undefined
@@ -1674,6 +1706,8 @@ function WorkspaceHome({
                 <>
                       {activeTask && <UserMessageBubble
                         dataTestId="active-user-message"
+                        assets={assets}
+                        onViewImage={onViewImage}
                         message={activeTaskUserMessage ?? {
                           id: `active-user-${activeTask.id}`,
                           role: 'user',
@@ -1716,9 +1750,11 @@ function WorkspaceHome({
         <section className="preview-section" aria-labelledby="preview-title">
           <div className="panel-section-heading"><h3 id="preview-title">预览</h3><span>{selectedPreview?.name ?? '等待选择图像'}</span></div>
           <div className={`preview-canvas${selectedPreview ? ' has-result' : ''}`}>
-            {selectedPreview && previewCanRender ? (
+            {selectedPreview && (selectedPreview.unavailable || failedAssetIds.has(selectedPreview.id)) ? (
+              <div className="asset-unavailable" role="status"><ImageOff size={25} aria-hidden="true" /><strong>图像不存在</strong><small>{selectedPreview.name}</small></div>
+            ) : selectedPreview && previewCanRender ? (
               <>
-                <img className="result-preview-image" data-testid="result-preview-image" src={selectedPreview.downloadPath} alt={selectedPreview.name} />
+                <img className="result-preview-image" data-testid="result-preview-image" src={selectedPreview.downloadPath} alt={selectedPreview.name} onError={() => markAssetUnavailable(selectedPreview.id)} />
                 <button className="preview-expand-button" type="button" aria-label="放大预览" title="放大预览" onClick={() => selectedPreview.downloadPath && onViewImage({ src: selectedPreview.downloadPath, alt: selectedPreview.name })}><Expand size={16} aria-hidden="true" /></button>
               </>
             ) : selectedPreview ? (
@@ -1743,8 +1779,9 @@ function WorkspaceHome({
                       {group.map((asset) => (
                         <div className={`asset-list-item${previewAssetId === asset.id ? ' is-selected' : ''}`} key={asset.id}>
                           <button className="asset-list-open" type="button" aria-label={`预览 ${asset.name}`} aria-pressed={previewAssetId === asset.id} onClick={() => setPreviewAssetId(asset.id)}>
-                            <span className="asset-list-thumb"><Images size={15} aria-hidden="true" />
-                              {asset.downloadPath && <img src={asset.downloadPath} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
+                            <span className={`asset-list-thumb${asset.unavailable || failedAssetIds.has(asset.id) ? ' is-unavailable' : ''}`}>
+                              {asset.unavailable || failedAssetIds.has(asset.id) ? <ImageOff size={16} aria-hidden="true" /> : <Images size={15} aria-hidden="true" />}
+                              {asset.downloadPath && !asset.unavailable && !failedAssetIds.has(asset.id) && <img src={asset.downloadPath} alt="" onError={() => markAssetUnavailable(asset.id)} />}
                             </span>
                             <span className="asset-list-copy"><strong>{asset.name}</strong><small>{asset.size || heading}</small></span>
                           </button>
@@ -1935,6 +1972,7 @@ function WorkflowComposer({
       theme={theme}
       assets={assets}
       selectedAssetIds={referenceAssets.map((item) => item.asset.id)}
+      selectedAssets={referenceAssets.map(({ asset, previewUrl }) => ({ id: asset.id, name: asset.name, src: previewUrl || asset.downloadPath || '' }))}
       uploading={uploading}
       error={uploadError}
       onClose={() => setReferencePickerOpen(false)}
