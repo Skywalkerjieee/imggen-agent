@@ -2,9 +2,9 @@
 
 更新日期：2026-11-27
 
-实现验证结果：完整后端测试为 `236 passed, 6 skipped`；可选的 PostgreSQL 实时集成测试为
-`1 passed`；`alembic upgrade head` 已连续执行两次。由于本次验收没有配置好的测试端点和
-凭据，SeaweedFS/S3 实时测试尚未执行。当前仍等待用户验收。
+本阶段记录的完整后端测试为 `236 passed, 6 skipped`，可选 PostgreSQL 实时集成测试为
+`1 passed`；`alembic upgrade head` 已连续执行两次。该阶段的基础流程已由用户确认验收通过。
+当时未执行 SeaweedFS/S3 live 测试，该部署和备份恢复仍需单独验证。
 
 W4 只实现存储基础设施，不会将 Web 应用切换到真实任务 API。W5 负责真实 Agent 任务 API
 和 Worker；W6 负责资产上传/下载业务接口；W7 负责将 Web 从 mock API 切换到这些真实接口。

@@ -1,7 +1,7 @@
 # W7 Web 真实业务 API 接入验收
 
-更新日期：2026-12-02  
-状态：实现完成；`npm run lint`、`npm run build` 通过；全量 Playwright `54 passed, 2 skipped`；等待本地真实服务人工验收
+更新日期：2026-12-02
+用户于 2026-12-15 确认 W0-W7 基础流程本机验收通过。`lint`、`build` 和 Playwright 数字保留为本阶段历史自动化快照，本次文档更新没有重跑这些检查。
 
 ## 验收范围
 

@@ -1,20 +1,21 @@
-# 第二阶段 P0 产品与数据方案
+# P0 产品与数据方案
 
-更新日期：2026-12-02  
-状态：P0 决策基线已更新；W5 会话/任务 API、Outbox、Worker 已实现，PostgreSQL 实时验收通过；W6 资产/记忆 API 与生命周期已实现并通过离线回归，等待数据库迁移和实时验收；ComfyUI 真实生成、W7 Web 真实接入及用户验收仍待完成
+更新于 2026-12-15。
 
-本文定义从本地 Agent 原型升级为可供多个受邀用户使用的单实例产品时，P0 必须具备的产品边界、身份模型、数据归属和验收条件。当前已完成 PostgreSQL/Redis/Keycloak 基础服务、W4 数据 repository/checkpoint 与 S3 adapter、W5 会话/任务 API、Transactional Outbox、Celery Worker、W6 资产/记忆 API 与生命周期实现，以及 W0-W3 Web 实现和自动化测试。真实 Keycloak/SeaweedFS 人工验收、ComfyUI 真实任务链路、W6 PostgreSQL 实时验收和 W7 Web 真实接入仍待完成。它不表示 P0 已完成，也不授权清理现有数据。Web/API/OIDC 的最小边界见 [P0 最小接口契约](p0-api-contract.md)。
+W0-W7 基础功能已由用户确认本机验收通过，P0/W8 的运行保障、安全审查和发布验收仍未完成。
+
+本文定义单实例、邀请制产品的目标边界、身份模型、数据归属、技术决策和 P0 完成条件。Web 基础功能已通过用户本机验收。验收状态不表示所有安全、备份、故障恢复和发布条件均已完成，也不授权清理现有数据。整体组件关系见 [系统架构](architecture.md)，Web/API/OIDC 的接口见 [P0 最小接口契约](p0-api-contract.md)。
 
 ## 当前实施状态
 
 | 类别 | 当前结论 |
 | --- | --- |
-| 已完成 | P0 产品/数据基线；PostgreSQL、Redis、Keycloak 独立 Compose；W4 PostgreSQL repository/checkpoint 与 S3 adapter；W5 会话/任务 API、Outbox、Celery Worker、SSE、PostgreSQL 实时测试；W6 资产/记忆 API 与生命周期代码、离线自动回归；React + TypeScript + Vite Web 骨架、W0-W3 自动化测试 |
-| 已锁定 | BFF 服务端会话边界；OIDC Authorization Code + PKCE；私有 S3 API 适配器；本地 P0 对象存储选用 SeaweedFS `weed mini`；Web/API/OIDC 最小接口契约 |
-| 待人工验收 | W2 mock 创作流程；W3 本机 Keycloak realm/client 导入、真实登录回调和 BFF Cookie 会话；W4/W6 SeaweedFS live 运行；W5 ComfyUI 真实生成和恢复；W6 PostgreSQL 迁移、实时集成与用户验收 |
-| 尚未接入 | W7 Web 真实业务 API 和真实创作 Playwright 链路；W8 产品级安全、备份和发布验收 |
+| 已实现 | OIDC/BFF、PostgreSQL 业务数据、任务 API、Outbox/Worker、SSE、资产与记忆生命周期、Web 真实 API、用户 LLM 设置和主题/会话/素材界面 |
+| 用户已验收 | 用户于 2026-12-15 确认 W0-W7 基础流程在本机验收通过，覆盖登录/账户切换、对话、图像分析/生成/编辑、素材管理和长期记忆管理 |
+| 已锁定 | OIDC Authorization Code + PKCE、服务端会话、PostgreSQL 数据权威、Redis broker、Qdrant 检索投影、私有对象存储 adapter、本地 P0 采用 SeaweedFS `weed mini` 作为 S3 目标 |
+| 仍待完成 | W8/P0 跨用户安全与故障恢复综合验收、备份恢复演练、保留/清理/配额/限流决策、部署网络审查；SeaweedFS live 运行与备份恢复仍需单独验证 |
 
-基础设施已启动不等于 P0 产品功能已完成。所有“已完成”项只表示准备、迁移或骨架验收通过，不替代对应切片的业务验收。
+基础功能验收与 P0 发布验收分别记录。对象存储的文件系统默认配置可用于本地运行，不能据此声称 SeaweedFS S3 部署已完成。
 
 ## 1. 产品目标
 
@@ -68,7 +69,7 @@
 | 会话、消息、会话元数据 | PostgreSQL | user | 规范化保存；按用户查询和分页 |
 | LangGraph checkpoint | PostgreSQL | user + session | 使用 PostgreSQL checkpointer；thread/checkpoint 必须绑定用户命名空间 |
 | 图像任务及状态事件 | PostgreSQL | user | 状态源，不以 Redis 队列状态作为最终事实 |
-| 图片/文件字节 | SeaweedFS `weed mini`（S3 API） | 私有 bucket/key + owner 元数据 | P0 本地实现；API 下载时校验 owner；不公开可枚举对象 URL |
+| 图片/文件字节 | 当前开发默认文件系统 adapter；P0 S3 目标为 SeaweedFS `weed mini` | 私有 bucket/key + owner 元数据 | 文件系统用于当前本地配置；SeaweedFS live 部署与备份仍需单独验证；API 下载时校验 owner |
 | 资产元数据 | PostgreSQL | user | 对象 key、类型、大小、哈希、保留期限、任务关系 |
 | 长期记忆元数据与规范文本 | PostgreSQL | user | 删除、审计、owner 约束和重建向量索引的权威来源 |
 | 长期记忆向量 | Qdrant | user filter | 可重建的检索投影；查询必须按 user_id 过滤 |
@@ -115,12 +116,12 @@ PostgreSQL、Redis、对象存储必须使用持久卷、健康检查和备份�
 
 | 切片 | 交付 | 退出条件 | 当前状态 |
 | --- | --- | --- | --- |
-| P0-0 产品与数据基线 | 本文、技术栈清单、接口契约、威胁/数据边界 | 决策记录完成；未误写为已实现 | 已完成基线更新 |
-| P0-1 基础设施与数据层 | 独立 Compose、PostgreSQL schema、迁移工具、备份/恢复演练 | 空环境可启动；迁移可重复；旧数据不受影响 | PostgreSQL/Redis 已投入 W5 业务路径；W5 migration 与 schema check 通过；备份/恢复演练待 P0-6 |
-| P0-2 登录与身份 | OIDC、内部用户映射、Cookie/session 安全 | 登录/退出、失效会话、未授权拒绝测试通过 | W3 BFF/OIDC 实现与自动测试已通过；真实 Keycloak 人工验收待完成 |
-| P0-3 会话、任务与 Worker | 会话/消息/任务 API、Outbox、持久状态、进度 | 服务重启不丢任务状态；重放不产生重复任务；失败不误报成功 | 实现与自动回归、PostgreSQL checkpoint/任务状态实时测试通过；真实 ComfyUI 生成和用户验收待完成，见 [W5 验收](w5-acceptance.md) |
-| P0-4 私有资产和记忆 | SeaweedFS S3 适配器、删除/保留、PG 元数据、Qdrant 投影 | 两用户全路径隔离；删除跨存储一致；索引可重建 | W6 API/生命周期实现与离线回归通过；PostgreSQL 迁移、实时 owner/删除验收和 SeaweedFS live 验收待完成 |
-| P0-5 Web MVP | 登录、会话、上传、确认、进度、结果、记忆管理 | 浏览器完整完成文生图与参考图编辑流程 | W0-W3 mock/认证实现已自动化验收；W2/W3 人工验收待完成；W7 连接 W5/W6 真实业务 API |
-| P0-6 安全与发布验收 | 限流、审计、备份恢复、HTTPS/私网、运行手册 | 双用户负测、故障恢复、备份恢复、端到端演示均通过 | 未开始 |
+| P0-0 产品与数据基线 | 本文、技术选型、接口契约、身份与数据边界 | 决策记录清晰，区分实现与计划 | 基线已建立，持续维护 |
+| P0-1 基础设施与数据层 | 独立 Compose、PostgreSQL schema、迁移工具、备份/恢复 | 空环境可启动；迁移可重复；旧数据不受影响；备份可恢复 | 核心服务与迁移已接入；备份/恢复演练待完成 |
+| P0-2 登录与身份 | OIDC、内部用户映射、Cookie/session 与 CSRF | 登录、退出、账户切换、无效会话和未授权行为符合边界 | W3 基础用户流程本机验收通过；发布安全审查仍待 W8 |
+| P0-3 会话、任务与 Worker | 会话/消息/任务 API、Outbox、持久状态、进度 | 重启和重投后状态可恢复；失败不误报成功 | W5 基础流程已验收；完整故障注入和恢复演练待 W8 |
+| P0-4 私有资产和记忆 | 对象存储 adapter、删除/保留、PG 元数据、Qdrant 投影 | owner 隔离；删除行为可恢复；索引可重建 | W6 基础资产/记忆流程已验收；SeaweedFS live、保留调度和恢复待验证 |
+| P0-5 Web 基础工作流 | 登录、会话、上传、确认、进度、结果、设置和记忆管理 | 浏览器完成基本对话、图像分析/生成/编辑及资产/记忆操作 | W0-W7 基础流程已由用户确认本机验收通过 |
+| P0-6 安全与发布验收 | 限流、审计、备份恢复、HTTPS/私网、运行手册 | 双用户负测、故障恢复、备份恢复和部署验收完成 | 尚未完成 |
 
 P0 完成定义：Alice/Bob 在同一部署中能独立登录、创建会话、提交并追踪真实图像任务、读取/删除私有记忆和资产，不能通过 ID、URL、session、工具参数或历史索引跨用户读取；进程重启、队列重投和 ComfyUI 失败时状态准确；数据有明确保留/删除和备份恢复说明。

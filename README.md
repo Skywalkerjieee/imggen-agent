@@ -1,5 +1,13 @@
 # ImgGen Agent
 
+## 项目定位
+
+ImgGen Agent 是一个本地优先的中文图像生成与编辑 Agent，提供浏览器工作台和终端/API 接入。系统使用 FastAPI 与 LangGraph 编排对话和图像任务，通过 OIDC 为 Web 用户提供登录，由 PostgreSQL 管理产品数据，并将耗时任务交给 Worker 执行。
+
+当前 Web 基础流程涵盖登录、退出、切换账户、主题切换、LLM 配置、普通对话、图像分析/生成/编辑、素材上传下载，以及长期记忆的增删改查和启用状态管理。用户已于 2026-12-15 确认 W0-W7 本机验收通过。安全加固、备份恢复和发布准备仍属于 W8/P0 后续工作。
+
+组件关系和数据流见 [系统架构](docs/architecture.md)，产品范围见 [需求文档](docs/requirements.md)，Web 阶段与当前验收状态见 [Web 开发路线图](docs/web-development-plan.md)。
+
 ## 无 GPU 快速开始
 
 在仓库根目录使用 Python 3.11+ 执行以下三行，即可启动本地 Agent API，
@@ -22,35 +30,27 @@ $env:DRY_RUN = 'true'; $env:LLM_ENABLED = 'false'; python -m uvicorn app.main:ap
 `IMGGEN_COMFY_PYTHON`、`IMGGEN_AGENT_PYTHON`、`IMGGEN_OLLAMA_MODELS`；
 也可设置 `IMGGEN_CONDA_ROOT` 和 `IMGGEN_OUTPUT_DIR`。这些路径均指向仓库外。
 
-这是一个围绕 ComfyUI 的本地优先图像生成/编辑 Agent 学习项目。当前已具备图像任务规划与执行、会话上下文、分层记忆和独立知识库 RAG 的基础闭环，并已实现第一阶段的用户身份隔离切片。该切片用于建立身份边界，不等同于完整的生产级多租户部署。
-
-项目当前处于“第一阶段：整体框架搭建与可用性验证”。完整的功能范围、实现状态、验收标准和第二阶段边界见 [需求文档](docs/requirements.md)。
-
-第一阶段的逐项核验结果记录在 [验收记录](docs/phase1-acceptance.md) 中。
-
-第二阶段 P0 的产品与数据决策见 [P0 产品与数据方案](docs/p0-product-data-plan.md)，环境和依赖准备步骤见 [P0 技术栈准备清单](docs/p0-tech-stack.md)，Web/API/OIDC 边界见 [P0 最小接口契约](docs/p0-api-contract.md)。Web W0-W3 已实现并通过自动化测试；W2/W3 人工验收仍待完成。W3 接入的是 OIDC 身份与 BFF 会话，Agent 业务 API、对象存储、任务队列和真实图像创作仍未接入，也不代表第一阶段已验收完成。W3 步骤见 [验收文档](docs/w3-web-acceptance.md)。
+P0 的产品与数据决策见 [P0 产品与数据方案](docs/p0-product-data-plan.md)，当前技术选择和实现边界见 [P0 技术栈](docs/p0-tech-stack.md)，Web/API/OIDC 接口见 [P0 最小接口契约](docs/p0-api-contract.md)。第一阶段的历史测试记录仍保存在 [阶段验收记录](docs/phase1-acceptance.md)，其中的命令输出和测试数字是当时的快照。
 
 ## 当前实现状态
 
-- Agent 以 LangGraph 编排，FastAPI 提供普通请求、流式计划确认、记忆和工具接口。
-- 支持文生图 `text_to_image_z_image_turbo`、图像编辑 `image_edit_qwen_2509` 和 `image_edit_qwen_2511` 模板。2026-11-23 的本机验收确认文生图与 2509 可真实运行；2511 预检因缺少 `qwen_image_edit_2511_bf16.safetensors` 而阻断，安装对应模型前不属于当前可用工作流。
+- Agent 以 LangGraph 编排。FastAPI 提供终端/API 兼容路由、OIDC/BFF、Web 会话与任务 API、素材/记忆及用户 LLM 配置接口。
+- 支持文生图 `text_to_image_z_image_turbo`、图像编辑 `image_edit_qwen_2509` 和 `image_edit_qwen_2511` 模板。2026-11-23 的本机快照确认文生图与 2509 可真实运行；当时 2511 预检因缺少 `qwen_image_edit_2511_bf16.safetensors` 阻断。各部署应按本机安装的模型核对工作流可用性。
 - 图像任务可经过意图识别、上下文检索、规划、确定性复核、用户确认、ComfyUI 预检与提交。参考图编辑可在提示词规划前调用视觉语言模型分析图像；生成后可进行图像分析，并在符合条件时自动尝试一次反思修订。
 - 记忆分为会话工作记忆、语义偏好、情景任务和感知观察。工作记忆由 Checkpointer 管理；其他类型可由记忆存储后端持久化。偏好写入由意图识别授权，图像任务及分析结果可保存为情景或感知记录。
 - 知识库与用户记忆使用独立存储配置。图像任务支持分类器控制的技术知识预取，并始终单独检索适用的提示词编写规范；显式 `knowledge.search` 使用注册工具路由。
 - 每轮请求会生成统一诊断信息，记录 request/session ID、节点耗时、分类与 Planner 降级、检索来源和分数、工具耗时、失败阶段及可恢复警告；Terminal 的 `/inspect` 可以查看最近一次请求的诊断对象。
-- 用户身份隔离已覆盖主体、checkpoint、记忆、图片和通用文件资产：`AUTH_MODE=disabled` 映射到配置的 `LOCAL_USER_ID`；`AUTH_MODE=api_key` 通过 Bearer key 映射可信 `user_id`。记忆读写删整理、确认/反馈、资产上传/下载、参考图读取和生成结果保存都按 owner 作用域执行。无 owner 的历史记忆默认不可见；`/health`、工作流列表等只读基础信息保持公开。
-- 默认自动化测试使用模拟依赖，不需要 GPU。2026-11-23 的最新完整回归为 205 项通过、4 项真实依赖 smoke test 默认跳过；本机已实际验证文生图、Qwen 2509 编辑及多用户隔离链路，具体证据见 [阶段验收记录](docs/phase1-acceptance.md)。
+- 用户身份隔离覆盖主体、checkpoint、记忆、图片和通用文件资产。`AUTH_MODE=disabled` 映射到配置的 `LOCAL_USER_ID`；`AUTH_MODE=api_key` 通过 Bearer key 映射可信 `user_id`；Web OIDC 使用服务端 Cookie 会话和 CSRF token。用户资源由后端按 owner 检查。无 owner 的历史记忆默认不可见。
+- 自动化回归默认使用模拟依赖，不需要 GPU。历史真实服务结果和测试数字保存在各阶段记录中；它们是对应日期的验证快照。本机 W0-W7 基础功能验收状态以用户于 2026-12-15 的确认记录为准。
 
-图片资产只接受 PNG/JPEG/WEBP/GIF；通用文件以不透明字节流保存并强制作为附件下载，不会自动注入 Agent 或图像工作流。当前没有资产删除、配额、过期清理、API key 生命周期管理、速率限制或生产部署防护。ownerless Qdrant 记忆及操作者明确指定的旧图片/文件均有预览/确认迁移命令；旧 checkpoint 不自动迁移。基础隔离通过模拟测试和本机真实 API 验收，但仍不等同于生产级多租户安全加固。
+图片资产只接受 PNG/JPEG/WEBP/GIF，支持按 owner 上传、读取、下载和删除。通用文件以不透明字节流保存并作为附件下载，不会自动注入 Agent 或图像工作流。资产配额、过期自动清理、API key 生命周期、速率限制和完整生产部署防护仍未完成。ownerless Qdrant 记忆及操作者明确指定的旧图片/文件支持预览后显式迁移；旧 checkpoint 不自动迁移。
 
-## 当前边界
+## 运行默认值与外部依赖
 
-- Agent 编排：LangGraph
-- HTTP 服务：FastAPI
-- 本地 LLM：任意 OpenAI-compatible endpoint（Ollama/vLLM 都可以）
-- 图像工具：ComfyUI `/prompt`、`/history`、`/view`
-- 记忆：LangGraph Checkpointer 管理会话工作记忆，Qdrant 管理跨会话长期记忆
-- 默认模式：`DRY_RUN=true`，不调用真实图像生成，方便先验证状态流转
+- 本地/终端开发的默认值为 `AUTH_MODE=disabled`、`DRY_RUN=true`、SQLite checkpoint、文件系统资产存储；记忆和知识库默认使用内存后端。
+- Web 真实业务模式使用 OIDC、PostgreSQL、PostgreSQL checkpoint、Redis/Celery Worker 和同源 API。对象存储通过文件系统或 S3 adapter 配置。
+- 语言模型和视觉模型可使用 Ollama 或 OpenAI-compatible 服务；图像工作流由 ComfyUI 执行。
+- 配置默认值以 `app/config.py` 和 `.env.example` 为准。不同模式的启动方式见下文。
 
 ## 启动开发环境
 
@@ -300,11 +300,11 @@ class RequestPrincipal:
 
 ```text
 AUTH_MODE=disabled   # 本地兼容模式，映射到 LOCAL_USER_ID
-AUTH_MODE=api_key    # 第一轮多用户认证实现
+AUTH_MODE=api_key    # 终端/API key 开发与自动化模式
 LOCAL_USER_ID=local-user
 ```
 
-`AUTH_MODE=api_key` 使用 `Authorization: Bearer <api-key>`。API key 到用户身份的映射由服务器环境配置管理，原始密钥不会写入响应、checkpoint 或日志。可在 `.env` 中配置 JSON 映射，例如 `API_KEY_USERS={"dev-key":"alice"}`；终端客户端可使用 `./chat.ps1 -Profile alice -ApiKey $aliceKey`。Web 的 `AUTH_MODE=oidc` 使用 Keycloak 与服务端 Cookie BFF；W3 尚需完成 [人工验收](docs/w3-web-acceptance.md)，它不改变终端 API key 认证，也不代表 Agent 业务 API 已接入。
+`AUTH_MODE=api_key` 使用 `Authorization: Bearer <api-key>`。API key 到用户身份的映射由服务器环境配置管理，原始密钥不会写入响应、checkpoint 或日志。可在 `.env` 中配置 JSON 映射，例如 `API_KEY_USERS={"dev-key":"alice"}`；终端客户端可使用 `./chat.ps1 -Profile alice -ApiKey $aliceKey`。Web 的 `AUTH_MODE=oidc` 使用 Keycloak 与服务端 Cookie BFF。W3 已由用户确认本机验收通过，具体范围和历史验证记录见 [W3 验收文档](docs/w3-web-acceptance.md)。
 
 ### 实施阶段
 
@@ -315,7 +315,7 @@ LOCAL_USER_ID=local-user
 | 3 | 长期记忆全链路隔离 | 已实现 owner 过滤和命名空间 ID；`user_id`、`session_id`、`memory_type`、`kind`、`id` 五个 Qdrant keyword payload 索引已建立，ownerless 迁移命令已提供 |
 | 4 | 工具和 API 隔离 | 基础已实现；角色管理/管理员路由待做 |
 | 5 | 图片和通用文件资产隔离 | 已实现 owner 私有存储、上传/下载校验、ComfyUI 输出代理和旧资产导入 |
-| 6 | 数据迁移、完整验收和文档 | 文生图、2509 编辑及多用户真实服务验收已通过；25 条 ownerless 记忆和旧 checkpoint 保留未迁移，旧 checkpoint owner 映射与生产级部署验收仍待决策 |
+| 6 | 数据迁移、完整验收和文档 | W0-W7 基础 Web 流程已由用户确认本机验收通过；历史 ownerless 数据保留且不自动迁移，生产级部署和安全验收仍在 W8/P0 范围 |
 
 #### 1. 认证主体与配置
 
@@ -377,7 +377,7 @@ data/assets/<sha256(user_id)>/files/<asset_id>/
 
 资产 ID 是随机 UUID；原始用户名不会写入目录名或公开引用。图片上传按内容签名接受 PNG/JPEG/WEBP/GIF；通用文件名只保存为净化后的下载元数据，磁盘文件本身使用不透明名称。默认单文件上限 20 MiB，可通过 `ASSET_ROOT_DIR`、`ASSET_MAX_BYTES` 调整。读取参考图、生成后复制输出、视觉分析、后续编辑及图片/文件下载均重新校验当前 owner；下载响应使用 `private, no-store` 和 `X-Content-Type-Options: nosniff`。本地 `AUTH_MODE=disabled` 保留直接使用本机路径的兼容能力。
 
-该隔离只保护经过 Agent API 的访问。共享部署时必须将 ComfyUI 端口限制在可信网络内，因为 ComfyUI 自己的 `/view` 接口不使用 Agent 的 owner 校验。当前没有资产删除、配额或自动过期清理。
+该隔离只保护经过 Agent API 的访问。共享部署时必须将 ComfyUI 端口限制在可信网络内，因为 ComfyUI 自己的 `/view` 接口不使用 Agent 的 owner 校验。资产删除已提供；配额、自动过期调度和部署级网络防护仍待完善。
 
 #### 6. 旧数据迁移
 
@@ -424,14 +424,14 @@ python -m app.migrations.ensure_memory_indexes --apply --collection imggen_agent
 12. 用户无法读取其他用户的输入图像、输出图像或通用文件，且不能提交对方资产引用或服务器路径。
 13. SSE、诊断和 checkpoint 记录正确用户关联，但不保存认证密钥。
 
-虽然会话、记忆、工具、图片和通用文件资产已有基础 owner 隔离，项目仍不能声明具备生产级远程多租户安全保证；仍需补充 API key 生命周期管理、配额/速率限制、资产保留策略、旧 checkpoint 迁移决策及部署网络防护。
+会话、记忆、工具、图片和通用文件资产均有基础 owner 隔离。项目仍不能声明具备生产级远程多租户安全保证；发布前仍需完成 API key 生命周期、配额/速率限制、资产保留与清理、备份恢复、旧 checkpoint 决策和部署网络防护。
 
 ## 已知限制
 
-- 自动化测试以 mock 为主，不能证明本机 Ollama 模型、Qdrant collection、ComfyUI 节点和 GPU 工作流组合始终可用。
-- RAG 离线集已扩展到 22 条直接检索用例和 7 条路由用例，但仍是围绕当前本地知识库的小型回归集；词法后端的负例误检率仍为 0.20，后续还需加入更多对抗性噪声、长文档和真实 Qdrant 向量检索评估。
-- Planner、意图分类器和参考图视觉分析依赖本地模型输出；虽有确定性校验、请求级诊断和部分降级路径，仍缺少持久化结构化日志、指标聚合、自动重试/退避，以及真实服务长时间运行下的故障注入验证。
-- 本地模式仍是单用户体验；api_key 模式提供基础请求身份映射和图片/文件资产隔离，但没有 API key 生命周期管理、速率限制、资产配额/过期清理或生产级部署保证。
+- 可用的图像流程取决于本机模型、ComfyUI 节点、工作流配置和硬件组合。Qwen 2511 工作流在 2026-11-23 的验收记录中因缺少模型权重未通过预检，部署前应按本机模型重新核对。
+- 当前 RAG 离线集和指标是历史质量基线，仍需增加长文档、噪声和真实 Qdrant 检索评估。
+- Agent 规划与视觉分析依赖模型输出。系统提供确定性复核、请求诊断和部分降级路径；持久化指标、完整自动恢复和长时间运行故障注入仍需加强。
+- 产品形态以单实例和本地/内网运行为目标。API key 生命周期、限流、资产配额与自动过期、备份恢复和生产级部署保证仍未完成。
 
 ## 目录
 
@@ -453,12 +453,11 @@ workflows/        ComfyUI API format 工作流
 
 ## 下一阶段计划
 
-当前基础功能已超出最初的 MVP 阶段，后续按可靠性和验证优先推进：
+当前重点是完善 P0/W8 的运行保障和发布边界：
 
-1. **建立端到端验收矩阵（已完成模拟验收）**：已覆盖文生图、参考图编辑、纯提示词、普通问答、显式知识查询、偏好写入与跨会话读取、临时风格覆盖、同会话任务追问，以及确认/取消，并断言状态、工具调用、输出和记忆变化。
-2. **验证真实依赖链路（核心生成路径已实机验证）**：本机已通过 Ollama 规划、Qdrant 检索、ComfyUI workflow preflight，并于 2026-11-23 完成 Agent 文生图和 Qwen 2509 参考图编辑的真实提交、结果轮询、输出资产隔离及视觉分析；Qwen 2511 因缺少模型权重未通过预检。
-3. **扩充并改善 RAG 评估（已完成首轮）**：已建立 22 条直接检索用例和 7 条路由用例，覆盖多语言、多主题、显式/自动/禁用检索和负例；已补充双语检索摘要、同章节近重复抑制、受限多查询融合及按任务类型排列提示词规范。当前词法基线 context precision 为 0.77，章节内近重复冗余率为 0.00。
-4. **补齐运行诊断（已完成首轮）**：已统一记录 request/session ID、节点耗时、Planner fallback 原因、检索查询与分数、工具耗时、失败阶段和可恢复 warning；已覆盖自动检索降级、辅助记忆写入降级、显式偏好写入失败及 ComfyUI 排队后执行失败，避免把未提交、未保存或最终失败的任务报告为成功。
-5. **添加用户身份隔离（基础切片已实现并完成首轮实机验收）**：认证主体、checkpoint、confirm/feedback、工具身份、记忆与图片/文件资产均按 owner 隔离；真实 API 验收与 `scripts/test-multiuser-memory.ps1` 已验证偏好 ID、跨用户删除、身份伪造拒绝和无认证拒绝，另已验证跨用户 confirm/feedback、记忆及资产访问边界。Qdrant 记忆过滤索引已建立。25 条 ownerless 记忆和未命名空间化 checkpoint 保留未迁移；下一步处理历史 owner 决策、清理/配额策略和部署网络验收，目前不宣称具备生产级多租户安全边界。
-6. **维护文档与验收基线**：每次新增功能或变更运行边界后同步更新本文、工作流说明和评估结果，区分“已实现”“已通过模拟测试”和“已通过真实服务验证”。
+1. 完成跨用户资源访问、安全配置和任务恢复的综合回归。
+2. 明确资产保留期限、自动清理调度、配额和限流策略。
+3. 演练 PostgreSQL 与对象存储的备份恢复，并记录可重复的部署步骤。
+4. 核对外部模型、ComfyUI、Qdrant 和对象存储的网络边界与服务故障行为。
+5. 继续维护架构、接口、部署和验收文档，并将历史测试数字标明为对应日期的快照。
 
