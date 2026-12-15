@@ -1,11 +1,10 @@
 # 测试排查与修复清单（2026-12-09）
 
-> 交给 Codex 执行时，请**按组推进**，不要一次改完 25 个：先 A 组，再 B/D/E，最后 C 组逐条判定。
-> 每组完成后再进入下一组，并回报第 9 节的结论表。
+本次分诊和修复已完成。最终记录为 `267 passed, 18 skipped, 0 failed`，`ruff check .` 通过。下文保留 2026-12-09 的初始基线、逐项判定和提交记录，供追溯使用。
 
 ## 0. 基线
 
-当前全量测试结果（在普通终端、非沙箱环境执行）：
+初始全量测试快照（2026-12-09，在普通终端执行）：
 
 ```
 conda run -n imggen-agent python -m pytest -q
@@ -40,7 +39,7 @@ conda run -n imggen-agent python -m pytest -q
 
 ## 2. 分诊总表（25 条）
 
-| # | 用例 | 位置 | 组 | 预判 |
+| # | 用例 | 位置 | 组 | 判定 |
 |---|---|---|---|---|
 | A1 | test_text_to_image_only_submits_after_approval_and_returns_output | test_agent_acceptance.py | A | TEST_STALE |
 | A2 | test_cancelled_generation_has_no_comfyui_or_memory_side_effects | test_agent_acceptance.py | A | TEST_STALE |
@@ -59,12 +58,12 @@ conda run -n imggen-agent python -m pytest -q
 | B4 | test_activity_summarizes_intent_plan_and_review_results | test_task_activity.py:23 | B | TEST_STALE |
 | B5 | test_activity_includes_bounded_plan_artifacts_and_tool_statuses | test_task_activity.py:65 | B | TEST_STALE |
 | B6 | test_task_payload_exposes_persisted_activity_and_generation_state | test_task_activity.py:131 | B | TEST_STALE |
-| C1 | test_plan_review_repairs_prompt_fields_and_reports_repairs | test_agent.py:737 | C | **待判定** |
-| C2 | test_plan_review_restores_explicit_visual_negative_constraint | test_agent.py:765 | C | **待判定** |
-| C3 | test_plan_review_restores_explicit_reference_edit_target | test_agent.py:785 | C | **待判定** |
-| C4 | test_plan_review_repairs_scene_anchors_without_copying_the_full_request | test_agent.py:815 | C | **待判定** |
-| C5 | test_scene_mismatch_is_repaired_before_comfyui_submission | test_agent.py:865 | C | **待判定** |
-| C6 | test_llm_plan_that_echoes_user_message_is_expanded | test_agent.py:1440 | C | **待判定** |
+| C1 | test_plan_review_repairs_prompt_fields_and_reports_repairs | test_agent.py:737 | C | CODE_REGRESSION |
+| C2 | test_plan_review_restores_explicit_visual_negative_constraint | test_agent.py:765 | C | CODE_REGRESSION |
+| C3 | test_plan_review_restores_explicit_reference_edit_target | test_agent.py:785 | C | TEST_STALE |
+| C4 | test_plan_review_repairs_scene_anchors_without_copying_the_full_request | test_agent.py:815 | C | TEST_STALE |
+| C5 | test_scene_mismatch_is_repaired_before_comfyui_submission | test_agent.py:865 | C | TEST_STALE |
+| C6 | test_llm_plan_that_echoes_user_message_is_expanded | test_agent.py:1440 | C | CODE_REGRESSION |
 | D1 | test_worker_records_started_and_completed_graph_stages | test_task_activity.py:182 | D | TEST_STALE |
 | E1 | test_local_vision_client_sends_images_and_parses_review | test_vision.py:53 | E | TEST_STALE |
 

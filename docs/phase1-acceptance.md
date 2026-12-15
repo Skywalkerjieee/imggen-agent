@@ -1,9 +1,10 @@
 # 第一阶段验收记录
 
-更新日期：2026-11-23  
-状态：进行中
+本文更新于 2026-12-15。
 
-本文记录第一阶段收尾核验的实际结果。每项仅在有命令输出、自动化测试或真实服务证据时标记为通过。
+这是历史核验记录，命令输出和测试数据对应 2026-11-23 的阶段快照。用户于 2026-12-15 确认 W0-W7 基础 Web 流程本机验收通过，该确认不补充本文件未记录的故障注入或发布验收。
+
+本文记录第一阶段收尾核验的实际结果。每项只按当时记录的命令输出、自动化测试或真实服务证据标注。
 
 ## 1. 基线冻结
 
@@ -11,7 +12,7 @@
 | --- | --- | --- |
 | Python 与核心依赖版本 | 通过 | Python 3.12.15；FastAPI 0.143.2；LangGraph 1.2.15；Qdrant Client 1.19.1；pytest 8.4.2。 |
 | PowerShell 启动脚本语法 | 通过 | `start-dev.ps1` 与 `chat.ps1` 均为 0 个语法错误。 |
-| 自动化回归 | 通过 | 当前为 `205 passed, 4 skipped`，耗时 5.51 秒。 |
+| 自动化回归 | 通过 | 2026-11-23 快照为 `205 passed, 4 skipped`，耗时 5.51 秒。 |
 | 真实非生成 smoke test | 通过 | `3 passed, 1 skipped`，覆盖 Ollama、Qdrant 与 ComfyUI workflow preflight；该次 smoke run 跳过生成提交，独立真实文生图和编辑提交见第 3 节。 |
 | Agent API 健康状态 | 通过 | `/health` 返回 `ok`，知识库 `ready`，已索引 17 个分块。 |
 | Ollama | 通过 | 服务可访问；发现 `qwen3:8b`、`qwen2.5vl:7b`、`nomic-embed-text:latest`。 |
@@ -19,7 +20,7 @@
 | ComfyUI | 通过 | 服务可访问；核验时运行队列与等待队列均为空。 |
 | `.env.example` 配置覆盖 | 通过 | 39 个 Settings 字段中，38 个为活动示例；`API_KEY_USERS` 作为安全模式下的可选注释示例存在。 |
 | 工作流版本基线 | 通过 | 已记录三个工作流文件的 SHA-256，见下表。 |
-| Git 发布标签 | 阻塞 | `D:\ImgGen\agent` 当前不是 Git 仓库，无法创建提交或标签。第一阶段先使用本文和文件哈希建立版本基线。 |
+| Git 发布标签 | 历史状态 | 本文建立时仓库尚未纳入 Git，使用本文和文件哈希建立了当时的文件基线；仓库目前由 Git 管理。 |
 
 ### 1.1 工作流哈希
 
@@ -130,4 +131,4 @@ python -m app.migrations.ensure_memory_indexes --apply --collection imggen_agent
 - 多用户 API 与记忆真实验收通过；Qdrant 过滤索引已建立。
 - 25 条 ownerless 记忆及 SQLite 中的旧 checkpoint 保留未迁移，等待 owner 归属/保留决策。
 - 真实依赖故障注入、长时间运行、部署网络隔离和 API key 生命周期管理未完成；不能宣称生产级多租户安全。
-- `D:\ImgGen\agent` 不是 Git 仓库，无法创建正式提交或 release tag；本记录和工作流 SHA-256 作为当前文件级基线。
+- 本记录创建时仓库尚未纳入 Git；当前仓库已由 Git 管理。本报告的工作流 SHA-256 仍对应原核验时的文件快照。

@@ -1,10 +1,14 @@
-# P0 PostgreSQL 准备
+# P0 PostgreSQL 与业务数据
+
+更新于 2026-12-15。
 
 ## 范围
 
 本步骤只说明 P0 阶段使用的 PostgreSQL，不修改现有 Qdrant 服务，也不负责 Redis、Keycloak 和对象存储的业务接入；这些基础设施由 `docker-compose.p0.yml` 的其他服务定义独立管理。
 
-PostgreSQL 是 P0 的权威业务数据库，计划用于保存用户、会话、消息、任务、任务事件、资产元数据、记忆元数据和 outbox 事件。独立容器、持久化卷、SQLAlchemy 模型和 Alembic 初始迁移已建立；Agent 主流程仍使用现有 SQLite checkpoint、Qdrant 和本地资产存储。
+PostgreSQL 是 Web 产品路径中用户、工作区、会话、消息、任务、任务事件、资产元数据、记忆元数据、用户 LLM 配置和 outbox 事件的权威存储。独立容器、持久化卷、SQLAlchemy repository 和 Alembic 迁移已建立，Web 持久任务路径可使用 PostgreSQL checkpoint。
+
+本地终端兼容模式仍可使用 SQLite checkpoint、内存记忆/知识后端、Qdrant 和文件系统资产存储。运行默认值见 [P0 技术栈](p0-tech-stack.md)。两种模式不会自动迁移或清理对方的数据。用户已确认 W0-W7 基础 Web 流程本机验收通过；备份恢复与发布保障仍在 W8/P0 范围。
 
 ## 设计约束
 
@@ -85,7 +89,7 @@ try {
 conda run -n imggen-agent alembic current
 ```
 
-schema 包含用户与 OIDC 身份、会话/消息、任务/事件、资产和记忆元数据、事务 outbox。W5 已接入 PostgreSQL 会话/任务 repository 与 API、owner 校验、幂等命令和 Worker 状态写入；W6 新迁移 `42f19a8c6d31` 在 assets 增加安全文件名、软删除时间和生命周期索引。应用该迁移后，预期 head 为 `42f19a8c6d31`。W6 资产/记忆业务 API 与对象生命周期代码已实现；数据库迁移及实时集成验收按 [W6 验收文档](w6-acceptance.md) 完成。不要在未确认和备份前对现有数据库执行迁移、降级或清理。
+schema 包含用户与 OIDC 身份、工作区、会话/消息、任务/事件、资产、记忆、用户 LLM 配置和事务 outbox。W5 接入 PostgreSQL 会话/任务 API、owner 校验、幂等命令和 Worker 状态写入；W6 迁移 `42f19a8c6d31` 为资产增加安全文件名、软删除时间和生命周期索引。该版本记录在 W6 阶段快照中。用户已确认 W0-W7 基础流程验收通过；SeaweedFS live、备份恢复和发布级数据库恢复仍需单独验证。不要在未确认和备份前对现有数据库执行迁移、降级或清理。
 
 需要审查回滚内容时，只生成 SQL，不要对包含业务数据的库直接执行 downgrade：
 

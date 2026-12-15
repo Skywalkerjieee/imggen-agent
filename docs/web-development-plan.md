@@ -1,9 +1,10 @@
 # Web 开发完整路线图
 
-更新日期：2026-12-03  
-状态：W0-W2 已验收；W2.1 UI 调整已完成；W3 实现与自动化测试已通过，等待真实 Keycloak 人工验收；W4 实现与后端自动回归已通过，等待真实存储人工验收；W5 实现、全量回归及 PostgreSQL/Redis 实时检查已通过，等待真实 ComfyUI 生成与用户验收；W6 已通过用户验收；W7 实现、lint/build 与 50 项浏览器测试已通过，等待真实服务人工验收
+更新于 2026-12-15。
 
-本文统一记录 Web 从 mock 原型到真实产品工作流的开发顺序、阶段退出条件和验收方法。Web 业务边界以 [P0 产品与数据方案](p0-product-data-plan.md) 为准，接口以 [P0 最小接口契约](p0-api-contract.md) 为准。各阶段仍按“完成实现、提供具体验收步骤、用户验收通过后再进入下一阶段”推进。
+用户确认 W0-W7 基础流程已在本机验收通过，W8/P0 的安全、恢复、备份和发布验收仍未完成。
+
+本文记录 Web 从 mock 原型到真实业务流程的阶段历史、接口依赖和验收范围。用户于 2026-12-15 确认 W0-W7 基础能力本机验收通过。各阶段测试数字和环境输出保留为对应日期的快照，本次文档更新没有重新执行这些检查。Web 业务边界以 [P0 产品与数据方案](p0-product-data-plan.md) 为准，接口以 [P0 最小接口契约](p0-api-contract.md) 为准。
 
 W7 后的详细 UI 调优与分阶段人工验收用例见 [Web 细节调优实施与验收计划](web-ui-refinement-plan.md)。
 
@@ -27,12 +28,12 @@ SeaweedFS 对象存储适配器可以在 W4/W5 并行准备，但真实图片上
 | W1 | mock 登录边界、受保护路由、登录/退出、API client 形状 | 已验收；真实登录不在本阶段 |
 | W2 | mock 创作任务闭环、计划/确认/取消/进度/结果、API 契约模拟 | 已验收 |
 | W2.1 | W2 验收后按传统 Agent 三栏布局微调 UI，不改变业务逻辑 | 已按反馈完成迭代 |
-| W3 | Web 真实接入 OIDC/BFF 会话 | 实现/自动化通过；待真实 Keycloak 人工验收 |
-| W4 | 业务数据与资产存储基础接入：PostgreSQL repository、LangGraph checkpoint、SeaweedFS adapter | 实现/自动化通过；PostgreSQL live check 通过；待 SeaweedFS 与用户验收 |
-| W5 | 真实 Agent 任务 API、Transactional Outbox、Celery/Redis Worker、任务进度与恢复 | 实现、自动回归、PostgreSQL/Redis 实时检查通过；等待真实 ComfyUI 生成及用户验收 |
+| W3 | Web 真实接入 OIDC/BFF 会话 | 用户确认本机基础登录流程验收通过 |
+| W4 | 业务数据与资产存储基础接入：PostgreSQL repository、LangGraph checkpoint、对象存储 adapter | 用户确认阶段基础流程通过；SeaweedFS live 和备份恢复仍需单独验证 |
+| W5 | 真实 Agent 任务 API、Transactional Outbox、Celery/Redis Worker、任务进度与恢复 | 用户确认基础 Agent 任务流程通过；完整故障注入与恢复属于 W8 |
 | W6 | 私有资产及记忆生命周期：上传、下载、删除、owner 校验、保留与索引投影 | 用户验收通过 |
-| W7 | Web 切换真实业务 API，完成真实图像创作纵向流程 | 实现与自动化通过（58 passed, 2 skipped）；待真实服务人工验收 |
-| W8 | 安全、跨用户隔离、故障恢复、部署与产品级端到端验收 | 未开始 |
+| W7 | Web 切换真实业务 API，完成真实图像创作纵向流程 | 用户确认基础真实业务流程本机验收通过；历史自动化快照见 W7 文档 |
+| W8 | 安全、跨用户隔离、故障恢复、部署与产品级端到端验收 | 待完成 |
 
 W0/W1/W2/W3 的当前范围和已有用例分别见 [W0 验收文档](w0-web-acceptance.md)、[W1 验收文档](w1-web-acceptance.md)、[W2 验收文档](w2-web-acceptance.md)、[W3 验收文档](w3-web-acceptance.md)。
 
@@ -80,7 +81,7 @@ W0/W1/W2/W3 的当前范围和已有用例分别见 [W0 验收文档](w0-web-acc
 
 **目标与交付**：准备 Keycloak 产品 realm/client 导入定义；FastAPI 实现 `/auth/login`、`/auth/callback`、`/auth/session`、`/auth/logout`；使用 Authorization Code + PKCE、服务端 session Cookie、CSRF token 和内部 `(issuer, subject) -> user_id` 映射。React 使用同源 BFF 会话，不持久化 bearer token。OIDC 模式只在 `AUTH_MODE=oidc` 下启用；本地 disabled/API key 模式和 W2 业务 mock 保持不变。
 
-**当前状态**：实现完成；后端 OIDC 模拟提供方测试、前端 Playwright、迁移静态 SQL 均已通过。Keycloak realm 需要部署到本机环境并完成下面的人工验收；自动化 mock 不视作真实 OIDC 验收。详细步骤见 [W3 验收文档](w3-web-acceptance.md)。
+**当前状态**：OIDC/BFF 实现和自动化检查已完成，用户确认本机基础登录、退出与账户切换验收通过。本文下面的步骤保留为重复核对清单；W8 仍负责会话安全、部署和跨用户综合检查。详细记录见 [W3 验收文档](w3-web-acceptance.md)。
 
 **验收步骤**：
 
@@ -90,7 +91,7 @@ W0/W1/W2/W3 的当前范围和已有用例分别见 [W0 验收文档](w0-web-acc
 4. 对无效/过期会话请求受保护 API 得到 `401`；缺失/错误 CSRF token 的写请求被拒绝；有效 CSRF token 可完成写操作。
 5. 登录失败、禁用身份、state 不匹配和回调重复使用均不能建立登录态；浏览器 `localStorage/sessionStorage` 和 URL 不出现长期 token。
 
-**退出条件**：按 W3 文档完成真实 Keycloak 与 BFF 登录、退出、会话恢复、过期和 CSRF 人工验收。此时只证明身份链路已接入，不代表创作业务已联通。
+**退出条件**：W3 的本机基础登录、退出和账户切换验收已通过。W8 继续核对会话过期、CSRF 边界和部署安全。
 
 ## W4：业务数据层与私有对象存储基础
 
@@ -116,7 +117,7 @@ upload/download business endpoints.
 
 ## W5：真实 Agent 业务 API 与持久任务执行
 
-**实现状态（2026-12-01）：** 已实现 PostgreSQL 会话/任务 API、owner 过滤、cursor 分页、请求幂等、确认/取消状态机、Transactional Outbox、Celery Worker、SSE 事件与 ComfyUI 结果恢复；自动化回归 `242 passed, 16 skipped`，W5 PostgreSQL 实时用例 `11 passed`，Alembic schema check、Redis PING 和 Selector loop API 启动检查通过。真实 ComfyUI 生成及用户验收仍待执行。完整步骤见 [W5 验收文档](w5-acceptance.md)。
+**实现状态**：已实现 PostgreSQL 会话/任务 API、owner 过滤、cursor 分页、请求幂等、确认/取消状态机、Transactional Outbox、Celery Worker、SSE 事件与 ComfyUI 结果恢复。历史自动化回归为 `242 passed, 16 skipped`，W5 PostgreSQL 实时用例为 `11 passed`，另有 Alembic schema check、Redis PING 和 API 启动检查记录。用户已确认 W0-W7 基础图像任务流程本机验收通过；以上命令结果保留为原验收日期的快照。完整故障恢复仍属于 W8。详细记录见 [W5 验收文档](w5-acceptance.md)。
 
 **目标与交付**：将已有 Agent 能力接入 `/api/sessions`、`/api/sessions/{id}/turns`、`/api/tasks/{id}`、confirm/cancel/events 等产品接口；通过 PostgreSQL 保存任务状态和事件，以 Transactional Outbox 投递 Celery/Redis Worker；Worker 调用现有 Agent/LangGraph 与 ComfyUI，提供幂等、取消、失败、进度和重启恢复语义。
 
@@ -130,7 +131,7 @@ upload/download business endpoints.
 4. 模拟 API 与队列投递之间进程退出、Worker 重启、ComfyUI 错误/超时和执行失败；检查 PostgreSQL 中状态事件可追踪、失败不报告成功、重启后可恢复。ComfyUI 提交结果不明时不得盲目重复消耗 GPU。
 5. 验证 `/api/tasks/{id}/events` SSE 的状态顺序、`Last-Event-ID` 重连和 owner 校验；跨用户访问任务与事件均返回 `404`。
 
-**退出条件**：真实 Agent 任务后端具备持久状态和故障恢复测试。此时 Web 可开始联调 mock 替换，但图片资产流程尚未完整。
+**退出条件**：W5 的基础任务流程已验收，W7 已完成 Web 真实业务 API 接入。完整故障恢复仍由 W8 验收。
 
 ## W6：私有资产和记忆生命周期
 
@@ -146,7 +147,7 @@ upload/download business endpoints.
 
 **目标与交付**：保留 W0-W2 mock 模式用于快速 UI 测试，同时增加真实环境配置；React API client 同源请求使用 `credentials: include`、CSRF token、统一错误 envelope 和 SSE；将会话、计划确认、任务进度、结果资产、上传/下载与真实 BFF 对接。
 
-**当前实现状态（2026-12-03）**：已接入真实会话创建/历史恢复、真实资产和记忆映射、multipart 参考图上传、SSE 任务监听与 Last-Event-ID 续接、任务取消、真实结果图预览/下载、资产/记忆删除及 401 登录恢复；mock API 保持独立。侧栏明确区分“真实 API / BFF”与“OIDC 登录 / Mock 业务”。最新 `npm run lint` 返回 0（存在一条非阻断 effect warning）、`npm run build` 通过，全量 Playwright `58 passed, 2 skipped`。验收步骤和本地服务准备见 [W7 验收文档](w7-web-acceptance.md)。真实 Keycloak、PostgreSQL/对象存储、Worker 与 ComfyUI 的人工联调尚未由本阶段自动测试代替。
+**当前实现状态**：已接入真实会话创建/历史恢复、资产和记忆映射、参考图上传、SSE 任务监听、任务取消、结果图预览/下载、资产/记忆删除及 401 登录恢复；mock API 保持独立。用户已确认 W7 基础真实业务流程本机验收通过。W7 文档中的 lint、build 和 Playwright 数字是历史自动化快照；真实依赖的故障恢复、备份和部署审查仍在 W8 范围。详细记录见 [W7 验收文档](w7-web-acceptance.md)。
 
 **验收步骤**：
 

@@ -1,7 +1,7 @@
 # W3 验收：OIDC 登录与 BFF 会话
 
 更新日期：2026-11-27  
-实现状态：后端与浏览器自动化测试已通过；真实 Keycloak 登录需要按本清单人工验收  
+用户于 2026-12-15 确认本机基础登录、退出和账户切换流程验收通过。下方自动化与配置记录保留为阶段快照。
 范围：Keycloak Authorization Code + PKCE、FastAPI BFF Cookie 会话、CSRF、登录/退出。会话、任务、素材、记忆业务 API 仍为 W2 mock，本阶段不验收真实 Agent 业务。
 
 ## 验收前准备

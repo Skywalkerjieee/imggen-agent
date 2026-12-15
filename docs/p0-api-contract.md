@@ -1,9 +1,10 @@
 # P0 最小接口契约
 
-更新日期：2026-12-03  
-状态：接口边界已锁定；W3 `/auth/*` BFF、W5 会话/任务、W6 资产/记忆和 W7 Web 真实 API 已实现；UI-3 已补齐工作区 CRUD、合并/拆分、会话改名/归档、owner 隔离和游标分页契约，自动化通过，待真实 PostgreSQL 与浏览器人工验收
+更新于 2026-12-15。
 
-本文是 React Web、FastAPI BFF、OIDC 会话和私有资产服务的共同边界。它只定义 P0 需要稳定的最小接口，不要求一次性实现全部业务。现有 `/agent/*`、`/memory`、`/assets` 和 `/files` 路由在迁移期间可以继续作为兼容层，但新的 Web 产品面统一使用 `/auth/*` 和 `/api/*`。
+Web/API 主要接口已实现。W0-W7 基础流程已由用户确认本机验收通过，P0/W8 综合安全与发布验收仍未完成。
+
+本文记录 React Web、FastAPI BFF、OIDC 会话、创作任务、LLM 设置、私有资产和记忆接口。新的 Web 产品面使用 `/auth/*` 和 `/api/*`；终端及历史兼容调用仍可使用 `/agent/*`、`/memory*`、`/assets`、`/files` 和 `/tools/*`。基础流程验收不替代 W8 的安全、恢复和发布验收。系统组件见 [系统架构](architecture.md)。
 
 ## 1. 共同原则
 
@@ -186,9 +187,8 @@ Content-Type: application/json
 | `GET` | `/api/tasks/{task_id}/events` | SSE；发送状态迁移、计划、进度、结果和可恢复警告 |
 | `POST` | `/api/tasks/{task_id}/confirm` | body 为 `{"approved": true/false}`；只允许在 `awaiting_confirmation` 状态执行 |
 | `POST` | `/api/tasks/{task_id}/cancel` | 请求取消；返回 `202`，最终状态由任务状态机确认 |
-| `POST` | `/api/tasks/{task_id}/feedback` | body 为 `{"rating": 1-5, "comment": "可选"}`，返回 `204` |
 
-SSE 事件至少包含 `event_id`、`task_id`、`state` 和 `occurred_at`。断线重连使用 `Last-Event-ID`；服务端只返回当前用户任务的事件。旧的 `/agent/stream` 和 `/agent/confirm` 可以在内部适配到这些资源，不要求 Web 直接依赖旧路由。
+SSE 事件至少包含 `event_id`、`task_id`、`state` 和 `occurred_at`。断线重连使用 `Last-Event-ID`；服务端只返回当前用户任务的事件。反馈能力保留在兼容的 `/agent/feedback` 路由中，当前 `/api/tasks/*` 不提供反馈 endpoint。
 
 ## 4. 私有资产与对象存储
 
@@ -227,7 +227,7 @@ GET /api/assets/{asset_id}
 DELETE /api/assets/{asset_id}
 ```
 
-`GET` 经过 owner 校验后流式返回字节；`DELETE` 对用户立即隐藏资产，后端通过事务/outbox 清理对象，重复删除可返回 `204`。任务生成的输出资产由任务服务创建，不允许客户端伪造 `kind=output` 上传。
+`GET` 经过 owner 校验后流式返回字节；成功删除返回 `204`，资源不存在或不属于当前用户时返回 `404`。删除会立即从用户列表隐藏资产，后端通过事务/outbox 清理对象。任务生成的输出资产由任务服务创建，不允许客户端伪造 `kind=output` 上传。
 
 实现补充：上传响应还包含 `filename`、`expires_at` 和可空 `task_id`；文件字节不提供预签名地址。API 默认使用私有本地文件系统 adapter，部署可配置 S3 adapter；S3/SeaweedFS 的 live 服务验收独立记录，不由 API 自动启动。
 
@@ -253,27 +253,63 @@ P0 约束：
 
 ## 5. 记忆管理最小接口
 
-Web MVP 只需要以下读写边界，具体检索参数由服务端限制：
+列表和搜索按当前 owner 执行，`kind` 可取 `preference`、`episodic` 或 `perceptual`。响应包括 `memories` 和可选的 `next_cursor`，并可通过 `X-Next-Cursor` 获取下一页。
 
 ```http
 GET /api/memories?query=&kind=&cursor=&limit=20
+POST /api/memories
+PATCH /api/memories/{memory_id}
+PATCH /api/memories/enabled
 DELETE /api/memories/{memory_id}
 ```
 
-查询和删除都按当前会话 owner 执行。记忆组织、重建向量和批量清理属于后台任务，不让浏览器直接调用 Qdrant。
+新增请求接受 `title` 与 `content`，`title` 可省略，`content` 也可使用兼容字段 `text`。新增记录属于用户偏好。
 
-## 6. Web 与 Playwright 约定
+```json
+{"title": "偏好厚涂画风", "content": "偏好有笔触感的厚涂插画，避免过度平滑。"}
+```
+
+更新请求可以包含 `title`、`content` 或 `enabled` 中的一个或多个字段；仅偏好记忆可编辑。批量状态更新使用 `{"enabled": true}`。删除返回 `204`。所有操作按当前 owner 校验，浏览器不直接访问 Qdrant。向量索引重建和历史数据迁移属于后台/运维流程。
+
+## 6. LLM 配置
+
+用户配置的 OpenAI-compatible LLM profile 由 PostgreSQL 按 owner 保存。API key 加密保存，读取响应只返回 `api_key_configured`，不返回密钥明文。每个用户最多有一个启用配置；启用另一个配置会停用其他 profile。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/settings/llm` | 读取当前用户配置列表和启用状态 |
+| `POST` | `/api/settings/llm/profiles` | 新建配置，需提供 API key |
+| `PUT` | `/api/settings/llm/profiles/{profile_id}` | 修改配置；可提供新 API key 替换已保存密钥 |
+| `PATCH` | `/api/settings/llm/profiles/{profile_id}/activation` | 启用或停用配置 |
+| `DELETE` | `/api/settings/llm/profiles/{profile_id}` | 删除指定配置 |
+| `DELETE` | `/api/settings/llm` | 删除当前用户的全部自定义配置并恢复默认配置路径 |
+| `POST` | `/api/settings/llm/profiles/{profile_id}/test` | 测试指定配置的上游连通性 |
+| `POST` | `/api/settings/llm/test` | 测试当前启用的自定义配置 |
+
+新建和更新请求使用以下字段。服务端校验绝对 HTTP(S) base URL、模型名和配置名；不接受包含用户名/密码、query、fragment 或 `/chat/completions` 结尾的 base URL。
+
+```json
+{
+  "name": "my provider",
+  "enabled": true,
+  "base_url": "https://api.example.test/v1",
+  "model": "model-name",
+  "api_key": "secret"
+}
+```
+
+所有写操作通过同源 BFF Cookie 会话认证并校验 CSRF。Profile 的增删改查都按当前 owner 执行。上游连通测试失败时 API 返回网关错误，不会回显密钥。
+
+## 7. Web 与 Playwright 约定
 
 - 生产环境使用同源反向代理；开发环境 Vite 代理 `/auth`、`/api` 和 SSE 到 FastAPI。前端请求统一使用 `credentials: "include"`。
 - React 的 API client 只处理 JSON、SSE、`401` 跳转登录和错误 envelope；不解析 Keycloak token，也不拼接对象存储 URL。
 - Playwright 第一阶段使用可控 mock API：`/auth/session`、`/api/sessions`、`/api/assets`、`/api/tasks` 和 SSE。mock 响应形状必须与本文一致，避免 UI 先绑定临时字段。
 - 最小浏览器验收覆盖：未登录跳转、登录回调后的会话恢复、上传参考图、计划确认/取消、任务进度与结果下载、资产删除、Alice/Bob 互相访问资源返回 `404`。
-- 真实集成验收沿用已实现的 Keycloak BFF、PostgreSQL session/task repository、Celery/Worker；补齐 SeaweedFS 资产 API 和真实图像任务，再由 W7 将 Web mock 切换到真实 API，不改变已锁定的资源路径。
+- Web 已同时提供 mock 和真实 API 模式。真实模式使用 Keycloak BFF、PostgreSQL session/task repository、Celery/Worker 和 owner 校验资产/记忆 API；文件系统是本地默认对象存储，SeaweedFS S3 live 部署单独验收。
+- W0-W7 基础流程已由用户确认本机验收通过。后续综合验收按 W8/P0 处理跨用户安全、依赖故障、备份恢复和部署边界。
 
-## 7. 实施顺序
+## 8. 实施状态与后续工作
 
-1. 建立 `ObjectStore` adapter 和 SeaweedFS S3 smoke test，先验证私有 bucket、上传、读取、删除和故障清理。
-2. 接入 BFF `/auth/*`，完成 Keycloak realm/client、服务端 session、CSRF 和未授权行为。
-3. W5 已以 PostgreSQL repository 实现 `/api/sessions`、`/api/tasks`、Transactional Outbox 和 Worker；W6 已实现 `/api/assets`、记忆生命周期与对象存储清理，保留旧路由兼容层，待按 W6 验收文档完成数据库与对象存储 live 验收。
-4. Web 保留 mock API 和 Playwright，并已在 W7 增加真实 API 模式；W8 补 Alice/Bob 跨用户隔离与任务恢复端到端验收。
+Web 身份、工作区/会话、任务、SSE、资产、记忆和 LLM profile 路由已实现。W0-W7 用户本机基础验收已通过。P0/W8 的剩余工作包括 SeaweedFS live 环境验证、跨用户负向检查、任务与依赖故障恢复、备份恢复、保留/清理策略以及部署网络审查。接口有变更时，应同步更新前端类型和自动化契约样例。
 
