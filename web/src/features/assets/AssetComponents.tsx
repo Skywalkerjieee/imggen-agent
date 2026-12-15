@@ -57,7 +57,7 @@ export function ImageLightbox({ target, onClose }: { target: LightboxTarget; onC
         >{referenceSelected ? <Check size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}<span>{referenceSelected ? '已选为参考图' : '添加为参考图'}</span></button>}
         <button ref={closeRef} className="image-lightbox-close" type="button" aria-label="关闭图像预览" title="关闭" onClick={onClose}><X size={21} aria-hidden="true" /></button>
       </div>
-      <div className="image-lightbox-stage" onWheel={(event) => { event.preventDefault(); changeScale(event.deltaY > 0 ? 0.9 : 1.1) }}>
+      <div className="image-lightbox-stage" onClick={(event) => { if (event.target === event.currentTarget) onClose() }} onWheel={(event) => { event.preventDefault(); changeScale(event.deltaY > 0 ? 0.9 : 1.1) }}>
         <img
           src={target.src}
           alt={target.alt}
@@ -86,6 +86,7 @@ export function ReferenceAssetPicker({
   theme,
   assets,
   selectedAssetIds,
+  selectedAssets,
   uploading,
   error,
   onClose,
@@ -96,6 +97,7 @@ export function ReferenceAssetPicker({
   theme: ThemeId
   assets: Asset[]
   selectedAssetIds: string[]
+  selectedAssets: Array<{ id: string; name: string; src: string }>
   uploading: boolean
   error: string | null
   onClose: () => void
@@ -154,6 +156,11 @@ export function ReferenceAssetPicker({
           <span>或从素材库选择</span>
           <span className="reference-picker-count">已选 {selectedAssetIds.length}/3</span>
         </div>
+        {selectedAssets.length > 0 && <div className="reference-picker-selected" role="group" aria-label="已选参考图" data-testid="reference-picker-selected">
+          {selectedAssets.map((asset) => <button className="reference-picker-selected-item" type="button" key={asset.id} aria-label={`放大查看已选参考图 ${asset.name}`} onClick={() => onViewImage({ src: asset.src, alt: asset.name })}>
+            <img src={asset.src} alt="" /><span>{asset.name}</span>
+          </button>)}
+        </div>}
         {error && <p className="reference-picker-error" role="alert">{error}</p>}
         {imageAssets.length ? <div className="reference-picker-grid">
           {imageAssets.map((asset) => {
