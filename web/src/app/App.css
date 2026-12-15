@@ -1914,6 +1914,26 @@
 .app-shell[data-theme='dark']:not(.is-workspace) .account-avatar { border-color: #52645a; background: #2b3a30; color: #b6e1c1; }
 .app-shell[data-theme='dark']:not(.is-workspace) .settings-section { border-color: var(--line); }
 
+/* The routed workspace is the active app shell, so its dark mode must also set
+   the legacy page tokens used by settings and record-list components. */
+.app-shell.is-workspace[data-theme='dark'] {
+  --ink: #e8ece9;
+  --text: #b6c0b9;
+  --muted: #89958d;
+  --line: #343b36;
+  --surface: #1e2220;
+  --mint-soft: #26372c;
+  --mint-strong: #5da775;
+  --mint-deep: #78c58e;
+}
+
+.app-shell.is-workspace[data-theme='dark'] .memory-kind-label { border-color: var(--work-line); background: var(--work-raised); color: var(--work-muted); }
+.app-shell.is-workspace[data-theme='dark'] .memory-icon { background: var(--work-raised); color: #b6c0b9; }
+.app-shell.is-workspace[data-theme='dark'] .theme-option { border-color: var(--line); background: var(--surface); color: var(--text); }
+.app-shell.is-workspace[data-theme='dark'] .theme-option.is-active { border-color: var(--mint-deep); background: var(--mint-soft); color: var(--mint-deep); }
+.app-shell[data-theme='dark'] .memory-toggle input { color-scheme: dark; }
+.app-shell[data-theme='light'] .memory-toggle input { color-scheme: light; }
+
 .sidebar-workspace-head {
   display: flex;
   align-items: center;

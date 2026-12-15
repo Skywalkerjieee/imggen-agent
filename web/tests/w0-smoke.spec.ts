@@ -59,9 +59,23 @@ test('settings switches the shared theme across routes', async ({ page }) => {
 
   await page.goto('/assets')
   await expect(page.getByTestId('app-shell')).toHaveAttribute('data-theme', 'light')
+  await expect(page.locator('.record-row').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await page.goto('/memory')
+  await expect(page.locator('.memory-row').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(page.locator('.memory-record-main strong').first()).toHaveCSS('color', 'rgb(32, 42, 36)')
+  await expect(page.locator('.memory-record-main small').first()).toHaveCSS('color', 'rgb(113, 128, 120)')
   await page.goto('/settings')
+  await expect(page.locator('.settings-heading h2').first()).toHaveCSS('color', 'rgb(32, 42, 36)')
+  await expect(page.locator('.settings-kicker').first()).toHaveCSS('color', 'rgb(113, 128, 120)')
   await page.getByTestId('theme-dark').click()
   await expect(page.getByTestId('app-shell')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.locator('.settings-heading h2').first()).toHaveCSS('color', 'rgb(232, 236, 233)')
+  await expect(page.locator('.settings-kicker').first()).toHaveCSS('color', 'rgb(137, 149, 141)')
+  await expect(page.getByTestId('theme-light')).toHaveCSS('background-color', 'rgb(30, 34, 32)')
+  await page.goto('/memory')
+  await expect(page.locator('.memory-record-main strong').first()).toHaveCSS('color', 'rgb(232, 236, 233)')
+  await expect(page.locator('.memory-record-main small').first()).toHaveCSS('color', 'rgb(137, 149, 141)')
+  await expect(page.locator('.memory-toggle input').first()).toHaveCSS('color-scheme', 'dark')
 })
 
 test('desktop workspace uses project conversations and draggable sidebars on every route', async ({ page }) => {
