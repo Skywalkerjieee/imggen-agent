@@ -355,7 +355,7 @@ def test_graph_analyzes_reference_before_planning_and_passes_observations() -> N
     assert order == ["reference_analysis", "classification", "planning"]
     assert state["reference_image_analysis"]["status"] == "completed"
     assert state["plan"]["planner"] == "llm"
-    assert "多余肢体" in state["plan"]["negative_prompt"]
+    assert "extra limbs" in state["plan"]["negative_prompt"]
 
 
 def test_explicit_memory_write_analyzes_attached_image_for_grounded_memory() -> None:
@@ -962,14 +962,16 @@ def test_graph_reflects_low_scores_and_retries_only_once() -> None:
     assert state["status"] == "completed"
     assert len(comfyui.submissions) == 2
     assert len(analyzer.calls) == 2
-    assert "视觉复盘修正要求：" in comfyui.submissions[1]["prompt"]
-    assert "本轮用户要求：Change the background to a rainy Tokyo alley" in comfyui.submissions[1]["prompt"]
-    assert "严格保留用户要求保留的可见元素" not in comfyui.submissions[1]["prompt"]
-    assert "修正构图偏差" in comfyui.submissions[1]["prompt"]
-    assert "主体裁切过紧" in comfyui.submissions[1]["prompt"]
-    assert "可见第三条腿" in comfyui.submissions[1]["prompt"]
-    assert "多余腿部" in comfyui.submissions[1]["negative_prompt"]
-    assert "水印" in comfyui.submissions[1]["negative_prompt"]
+    assert "Visual review corrections:" in comfyui.submissions[1]["prompt"]
+    assert "Correct the composition" in comfyui.submissions[1]["prompt"]
+    assert (
+        "Match the requested scene and composition more closely."
+        in comfyui.submissions[1]["prompt"]
+    )
+    assert "主体裁切过紧" not in comfyui.submissions[1]["prompt"]
+    assert "可见第三条腿" not in comfyui.submissions[1]["prompt"]
+    assert "extra legs" in comfyui.submissions[1]["negative_prompt"]
+    assert "watermark" in comfyui.submissions[1]["negative_prompt"]
     assert state["output_images"] == ["http://comfyui.test/view?filename=result-prompt-2.png&type=output"]
     assert len(state["reflection_history"]) == 1
     reflection = state["reflection_history"][0]

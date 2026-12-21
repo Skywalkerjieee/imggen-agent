@@ -69,7 +69,7 @@ def test_request_diagnostics_record_ids_node_timings_and_recoverable_memory_fail
                 allowed_workflows=["text_to_image_z_image_turbo"],
             ),
             AgentRequest(
-                message="生成一张雨后山谷图片",
+                message="Generate an image of a mountain valley after rain.",
                 workflow="text_to_image_z_image_turbo",
                 session_id="diagnostics-memory-search",
                 dry_run=True,
@@ -114,7 +114,7 @@ def test_automatic_knowledge_failure_degrades_without_blocking_image_plan() -> N
                 knowledge_store=FailingKnowledgeStore(),
             ),
             AgentRequest(
-                message="生成一张雨后山谷图片",
+                message="Generate an image of a mountain valley after rain.",
                 workflow="text_to_image_z_image_turbo",
                 dry_run=True,
             ),
@@ -142,7 +142,7 @@ def test_runtime_llm_failure_uses_fallback_and_records_reason() -> None:
                 allowed_workflows=["text_to_image_z_image_turbo"],
             ),
             AgentRequest(
-                message="生成一张雨后山谷图片",
+                message="Generate an image of a mountain valley after rain.",
                 workflow="text_to_image_z_image_turbo",
                 dry_run=True,
             ),
@@ -235,7 +235,7 @@ def test_auxiliary_memory_write_failure_preserves_completed_generation() -> None
                 allowed_workflows=["text_to_image_z_image_turbo"],
             ),
             AgentRequest(
-                message="生成一张雨后森林图片",
+                message="Generate an image of a forest after rain.",
                 workflow="text_to_image_z_image_turbo",
                 dry_run=False,
             ),
@@ -615,7 +615,7 @@ def test_comfyui_completion_failure_is_separate_from_successful_submit() -> None
                 allowed_workflows=["text_to_image_z_image_turbo"],
             ),
             AgentRequest(
-                message="生成一张夜间列车图片",
+                message="Generate an image of a train at night.",
                 workflow="text_to_image_z_image_turbo",
                 dry_run=False,
             ),

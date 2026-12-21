@@ -1450,26 +1450,36 @@ def _revise_plan_from_analysis(
 ) -> AgentPlan:
     corrections: list[str] = []
     negative_additions: list[str] = []
+
+    def english_notes(review: dict[str, Any], key: str) -> list[str]:
+        notes = review.get(key, [])
+        if not isinstance(notes, list):
+            return []
+        return [
+            note
+            for item in notes
+            if (note := str(item).strip()) and not _contains_non_latin_text(note)
+        ]
+
     if any(
         not isinstance(review.get("prompt_match_score"), int)
         or isinstance(review.get("prompt_match_score"), bool)
         or review["prompt_match_score"] < 3
         for review in reviews
     ):
-        corrections.append("修正视觉检查发现的问题，使结果更符合用户要求的场景与构图。")
+        corrections.append("Match the requested scene and composition more closely.")
         for review in reviews:
             score = review.get("prompt_match_score")
             if not isinstance(score, int) or isinstance(score, bool) or score < 3:
                 summary = str(review.get("summary", "")).strip()
-                issues = review.get("issues", [])
-                details = [str(issue).strip() for issue in issues if str(issue).strip()]
-                if summary:
-                    corrections.append(f"视觉检查结果：{summary}")
+                if summary and not _contains_non_latin_text(summary):
+                    corrections.append(f"Visual review note: {summary}")
+                details = english_notes(review, "issues")
                 if details:
-                    corrections.append("请修正以下问题：" + "；".join(details))
+                    corrections.append("Address these findings: " + "; ".join(details) + ".")
     if any(review.get("unexpected_text_or_watermark") for review in reviews):
-        corrections.append("画面中不要出现可见文字、字母、标志、签名或水印。")
-        negative_additions.append("文字, 字母, 字体, 标志, 签名, 水印")
+        corrections.append("Avoid visible text, lettering, logos, signatures, and watermarks.")
+        negative_additions.append("text, letters, logos, signatures, watermark")
     if _requests_preserving_other_content(request.message) and any(
         review.get("reference_images_used", 0)
         and (
@@ -1480,21 +1490,21 @@ def _revise_plan_from_analysis(
         for review in reviews
     ):
         corrections.append(
-            "严格保留用户要求保留的可见元素及其外观、状态、数量、比例、位置关系和构图；只修改用户指定的区域。"
+            "Preserve the requested visible elements, their appearance, state, count, proportions, placement, and composition. Edit only the requested area."
         )
     if any(review.get("composition_deviation") for review in reviews):
         corrections.append(
-            "修正构图偏差，同时保留用户要求的元素位置、空间关系、取景范围和画面比例。"
+            "Correct the composition while preserving requested subject placement, spatial relationships, framing, and aspect ratio."
         )
         for review in reviews:
-            if review.get("composition_deviation"):
-                composition_issues = review.get("composition_issues", [])
-                details = [str(issue).strip() for issue in composition_issues if str(issue).strip()]
-                if details:
-                    corrections.append("请修正以下构图问题：" + "；".join(details))
+            details = english_notes(review, "composition_issues")
+            if review.get("composition_deviation") and details:
+                corrections.append("Composition details to correct: " + "; ".join(details) + ".")
     if any(review.get("blur_or_low_quality") for review in reviews):
-        corrections.append("确保主体和重要场景细节清晰对焦，画面干净且呈现质量良好。")
-        negative_additions.append("模糊, 焦点不实, 低分辨率, 细节涂抹")
+        corrections.append(
+            "Keep the subject and important scene details in clear focus with clean, high-quality rendering."
+        )
+        negative_additions.append("blur, soft focus, low resolution, smeared details")
     if any(
         review.get("anatomical_anomaly_detected") is not False
         or not isinstance(review.get("anatomical_issues"), list)
@@ -1502,26 +1512,19 @@ def _revise_plan_from_analysis(
         for review in reviews
     ):
         corrections.append(
-            "修正所有可见的人体结构问题，确保关节与肢体自然协调；保留参考姿势，不得增加、复制、粘连或扭曲手臂和腿部。"
+            "Correct visible anatomy and keep joints and limbs natural. Preserve the reference pose and avoid extra, duplicated, fused, or distorted limbs."
         )
         for review in reviews:
-            if review.get("anatomical_anomaly_detected") or review.get("anatomical_issues"):
-                anatomy_issues = review.get("anatomical_issues", [])
-                if isinstance(anatomy_issues, list):
-                    details = [str(issue).strip() for issue in anatomy_issues if str(issue).strip()]
-                    if details:
-                        corrections.append("请修正以下人体结构问题：" + "；".join(details))
+            details = english_notes(review, "anatomical_issues")
+            if details:
+                corrections.append("Anatomy details to correct: " + "; ".join(details) + ".")
         negative_additions.append(
-            "多余肢体, 多余腿部, 多余手臂, 重复肢体, 粘连肢体, 人体结构畸形, 关节畸形"
+            "extra limbs, extra legs, extra arms, duplicated body parts, fused limbs, malformed anatomy, deformed joints"
         )
 
     prompt = plan.prompt
     if corrections:
-        prompt = (
-            f"{prompt.rstrip()}\n\n"
-            "Refine the image to satisfy the current request and correct visual review findings. "
-            "Preserve compatible reference details and all explicitly requested changes."
-        )
+        prompt = f"{prompt.rstrip()}\n\nVisual review corrections: " + " ".join(corrections)
     negative_prompt = plan.negative_prompt
     existing_negative = negative_prompt.casefold()
     additions = [item for item in negative_additions if item.casefold() not in existing_negative]
@@ -2123,7 +2126,7 @@ def build_graph(
         elif revision_context.get("submit_previous_prompt") and previous_prompt:
             prompt = previous_prompt
         elif previous_prompt and not rewrite_requested:
-            prompt = f"{previous_prompt}\n本轮用户修改要求：{request.message}"
+            prompt = f"{previous_prompt}\nCurrent requested change: {request.message}"
         elif rewrite_requested:
             prompt = _fallback_positive_prompt(
                 request.message,

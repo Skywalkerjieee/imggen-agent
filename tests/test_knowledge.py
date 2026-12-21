@@ -841,6 +841,8 @@ def test_prompt_guideline_rag_is_independent_of_classifier_disabled_technical_ra
     guideline = KnowledgeChunk(
         "prompt-guideline",
         (
+            "图像提示词编写规范：正向提示词和负向提示词使用英文。 "
+            "描述主体、场景、构图、光线、色彩和媒介。 "
             "Image prompt guidelines: write positive and negative prompt fields in English. "
             "Describe the subject, scene, composition, lighting, color, and medium. The negative "
             "prompt lists unwanted visual qualities and must not conflict with the positive prompt."

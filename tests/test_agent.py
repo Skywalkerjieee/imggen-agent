@@ -326,7 +326,7 @@ def test_image_specific_follow_up_can_inherit_previous_prompt_intent() -> None:
         run_agent(
             build_graph(CompletedComfyUITool(), InMemoryMemoryStore(), default_dry_run=True),
             AgentRequest(
-                message="继续处理刚才的提示词，仅保留紫色月光。",
+                message="Continue processing the previous prompt and keep only violet moonlight.",
                 dry_run=True,
             ),
             revision_context={

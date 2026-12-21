@@ -84,7 +84,8 @@ def test_feedback_revises_latest_completed_plan_and_rejects_stale_request(tmp_pa
     ]
     assert revised.plan["seed"] == 42
     assert revised.plan["prompt"] == (
-        "Create a blue-hour mountain poster\n本轮用户修改要求：Make the sunset warmer"
+        "Create a blue-hour mountain poster\n"
+        "Current requested change: Make the sunset warmer"
     )
     assert stale_error.status_code == 409
 
@@ -138,7 +139,7 @@ def test_normal_run_reuses_previous_plan_and_latest_output_for_follow_up(tmp_pat
             )
             second = await run_api(
                 AgentRequest(
-                    message="继续处理刚才那张图，只把霓虹换成纸灯笼",
+                    message="Continue editing the previous image and replace the neon with paper lanterns.",
                     workflow="image_edit_qwen_2509",
                     # The terminal still has the original reference selected.
                     input_images=["reference.png"],

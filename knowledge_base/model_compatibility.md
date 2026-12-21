@@ -1,6 +1,6 @@
 # ComfyUI Model Compatibility
 
-中文检索摘要：ComfyUI loader 中的模型标识必须与已安装文件名和目录完全一致。Anima Base v1 使用 `anima-base-v1.0.safetensors`、`qwen_3_06b_base.safetensors` 和 `qwen_image_vae.safetensors`；Qwen 2511 普通模式使用 INT8 ConvRot 主模型，Lightning 模式必须配套 2511 四步 LoRA。提交前以运行中 ComfyUI 的 `/object_info` 和模型选择列表为准。
+中文检索摘要：ComfyUI loader 模型兼容要求是模型标识与已安装文件名和目录完全一致。查询 Qwen 编辑工作流的 loader 模型时，应核对 UNET、LoRA、VAE 和 CLIP 文件名。`image_edit_qwen_2511` can run only when the exact UNET file `qwen_image_edit_2511_int8_convrot.safetensors` is installed. Anima Base v1 使用 `anima-base-v1.0.safetensors`、`qwen_3_06b_base.safetensors` 和 `qwen_image_vae.safetensors`；Qwen 2511 普通模式使用 INT8 ConvRot 主模型，Lightning 模式必须配套 2511 四步 LoRA。提交前以运行中 ComfyUI 的 `/object_info` 和模型选择列表为准。
 
 ComfyUI validates each workflow loader against models installed in the matching model directory. Each loader value must exactly match a choice reported by ComfyUI. A similar filename or a model in the wrong directory is not sufficient.
 
