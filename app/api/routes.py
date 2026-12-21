@@ -182,8 +182,12 @@ async def invoke_tool(
 
 
 @router.get("/tools/workflows")
-async def list_workflows(request: Request) -> dict[str, list[str]]:
-    return {"workflows": request.app.state.comfyui.workflow_loader.names()}
+async def list_workflows(request: Request) -> dict[str, Any]:
+    loader = request.app.state.comfyui.workflow_loader
+    describe = getattr(loader, "describe", None)
+    if callable(describe):
+        return describe()
+    return {"workflows": loader.names(), "defaults": {}}
 
 
 @router.get("/tools/workflows/{workflow_name}/check")

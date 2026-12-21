@@ -38,6 +38,118 @@ def test_dry_run_graph() -> None:
     assert state["plan"]["workflow"] == "text_to_image_z_image_turbo"
 
 
+def test_workflow_check_does_not_select_image_edit_default_without_target() -> None:
+    class WorkflowCatalogTool:
+        class Loader:
+            def names(self):
+                return ["image_edit_qwen_2509", "text_to_image_anima_base_v1"]
+
+            def describe(self):
+                return {
+                    "workflows": self.names(),
+                    "defaults": {
+                        "text_to_image": "text_to_image_anima_base_v1",
+                        "image_edit": "image_edit_qwen_2509",
+                    },
+                }
+
+        workflow_loader = Loader()
+
+        async def check_workflow(self, workflow, *, input_image_count=1):
+            raise AssertionError("an unspecified workflow check should list templates")
+
+    class WorkflowCheckLLM:
+        def __init__(self, workflow=""):
+            self.workflow = workflow
+
+        async def classify_intent(self, **kwargs):
+            return "workflow_check"
+
+        async def plan(self, **kwargs):
+            return {
+                "intent": "workflow_check",
+                "workflow": self.workflow or kwargs["workflow"],
+                "prompt": "",
+                "response": "Checking the requested workflow.",
+                "tool_calls": [],
+            }
+
+    async def run():
+        comfyui = WorkflowCatalogTool()
+        registry = build_tool_registry(comfyui, InMemoryMemoryStore())
+        graph = build_graph(
+            comfyui,
+            InMemoryMemoryStore(),
+            llm=WorkflowCheckLLM(),
+            tool_registry=registry,
+            allowed_workflows=comfyui.workflow_loader.names(),
+        )
+        return await run_agent(graph, AgentRequest(message="check workflow"))
+
+    state = asyncio.run(run())
+
+    assert state["intent"] == "workflow_check"
+    assert state["plan"]["workflow"] == ""
+    assert [call["tool"] for call in state["tool_call_results"]] == [
+        "comfyui.list_workflows"
+    ]
+    assert state["tool_call_results"][0]["data"]["defaults"]["text_to_image"] == (
+        "text_to_image_anima_base_v1"
+    )
+
+
+def test_named_workflow_check_uses_representative_image_slot() -> None:
+    class WorkflowCheckTool:
+        class Loader:
+            def names(self):
+                return ["image_edit_qwen_2511"]
+
+        workflow_loader = Loader()
+
+        def __init__(self):
+            self.calls = []
+
+        async def check_workflow(self, workflow, *, input_image_count=1):
+            self.calls.append((workflow, input_image_count))
+            return {"status": "passed", "workflow": workflow}
+
+    async def run():
+        comfyui = WorkflowCheckTool()
+        memory = InMemoryMemoryStore()
+        registry = build_tool_registry(comfyui, memory)
+
+        class WorkflowCheckLLM:
+            async def classify_intent(self, **kwargs):
+                return "workflow_check"
+
+            async def plan(self, **kwargs):
+                return {
+                    "intent": "workflow_check",
+                    "workflow": kwargs["workflow"],
+                    "prompt": "",
+                    "tool_calls": [],
+                }
+
+        graph = build_graph(
+            comfyui,
+            memory,
+            llm=WorkflowCheckLLM(),
+            tool_registry=registry,
+            allowed_workflows=["image_edit_qwen_2511"],
+        )
+        state = await run_agent(
+            graph,
+            AgentRequest(message="check image_edit_qwen_2511"),
+        )
+        return state, comfyui
+
+    state, comfyui = asyncio.run(run())
+
+    assert state["intent"] == "workflow_check"
+    assert state["plan"]["workflow"] == "image_edit_qwen_2511"
+    assert comfyui.calls == [("image_edit_qwen_2511", 1)]
+
+
 def test_llm_selects_memory_search_without_submitting_to_comfyui() -> None:
     class AutonomousMemoryLLM:
         async def classify_intent(self, **kwargs):
@@ -214,14 +326,14 @@ def test_image_specific_follow_up_can_inherit_previous_prompt_intent() -> None:
         run_agent(
             build_graph(CompletedComfyUITool(), InMemoryMemoryStore(), default_dry_run=True),
             AgentRequest(
-                message="继续处理刚才的提示词，仅保留紫色月光。",
+                message="Continue processing the previous prompt and keep only violet moonlight.",
                 dry_run=True,
             ),
             revision_context={
                 "previous_plan": {
                     "intent": "image_prompt",
                     "workflow": "image_edit_qwen_2509",
-                    "prompt": "沙漠夜间列车",
+                    "prompt": "a train crossing the desert at night under violet moonlight",
                 }
             },
         )
@@ -740,7 +852,7 @@ def test_plan_review_repairs_prompt_fields_and_reports_repairs() -> None:
     assert "negative_prompt_trimmed" in report["repairs"]
 
 
-def test_plan_review_restores_explicit_visual_negative_constraint() -> None:
+def test_plan_review_keeps_translated_negative_constraint_english() -> None:
     request = AgentRequest(
         message=(
             "生成一张纯色画风的初音未来，只用纯色块组成，不要描边，"
@@ -751,8 +863,11 @@ def test_plan_review_restores_explicit_visual_negative_constraint() -> None:
     plan = AgentPlan(
         intent="text_to_image",
         workflow="text_to_image_z_image_turbo",
-        prompt="纯色块构成的初音未来侧身站立，双手交叉叠在胸前",
-        negative_prompt="无特殊负面约束",
+        prompt=(
+            "flat-color illustration of Hatsune Miku standing in profile with her hands crossed "
+            "over her chest"
+        ),
+        negative_prompt="outlines",
     )
 
     reviewed, report = review_agent_plan(
@@ -762,8 +877,9 @@ def test_plan_review_restores_explicit_visual_negative_constraint() -> None:
         {"text_to_image_z_image_turbo"},
     )
 
-    assert reviewed.negative_prompt == "描边"
-    assert "explicit_negative_constraints_restored" in report["repairs"]
+    assert report["status"] == "passed"
+    assert reviewed.negative_prompt == "outlines"
+    assert "explicit_negative_constraints_restored" not in report["repairs"]
 
 
 def test_plan_review_preserves_llm_reference_edit_prompt() -> None:
@@ -775,8 +891,11 @@ def test_plan_review_preserves_llm_reference_edit_prompt() -> None:
     plan = AgentPlan(
         intent="image_edit",
         workflow="image_edit_qwen_2509",
-        prompt="白色和棕色相间的猫头部特写，绿色眼睛直视镜头，背景为模糊花朵",
-        negative_prompt="文字、水印、模糊",
+        prompt=(
+            "close-up portrait of an orange cat with green eyes looking at the viewer, "
+            "blurred floral background"
+        ),
+        negative_prompt="text, watermark, blur",
         input_images=["reference.png"],
     )
 
@@ -1395,17 +1514,16 @@ def test_fallback_plan_supplies_negative_prompt_for_image_edit() -> None:
 
     assert state["plan"]["planner"] == "fallback"
     assert state["planner_error"] == "ValueError: planner unavailable"
-    assert "改变需保留元素的外观" in state["plan"]["negative_prompt"]
-    assert "改变需保留元素的位置关系" in state["plan"]["negative_prompt"]
-    assert "多余肢体" not in state["plan"]["negative_prompt"]
+    assert "changed preserved appearance" in state["plan"]["negative_prompt"]
+    assert "changed preserved spatial relationship" in state["plan"]["negative_prompt"]
+    assert "extra limbs" not in state["plan"]["negative_prompt"]
     assert state["plan"]["prompt"] != "Edit the background"
-    assert "以参考图为基础完成本次编辑" in state["plan"]["prompt"]
-    assert "保留与本次编辑目标不冲突的参考图特征" in state["plan"]["prompt"]
-    assert "以参考图的可见事实为基础" not in state["plan"]["prompt"]
+    assert "Complete the requested edit using the reference image" in state["plan"]["prompt"]
+    assert "preserve reference features that do not conflict" in state["plan"]["prompt"]
     assert "rewrite the positive and negative prompts" not in state["plan"]["prompt"]
 
 
-def test_llm_plan_that_echoes_user_message_is_expanded() -> None:
+def test_chinese_echoed_prompt_is_blocked_without_translation() -> None:
     class EchoPlanningLLM:
         async def plan(self, **kwargs):
             return {
@@ -1436,9 +1554,10 @@ def test_llm_plan_that_echoes_user_message_is_expanded() -> None:
     )
 
     assert state["plan"]["planner"] == "llm"
-    assert state["plan"]["prompt"] != state["request"]["message"]
-    assert "雨后的东京巷道" in state["plan"]["prompt"]
-    assert "改变需保留元素的状态" in state["plan"]["negative_prompt"]
+    assert state["status"] == "failed"
+    assert state["plan_review"]["status"] == "blocked"
+    assert "positive_prompt_is_empty" in state["plan_review"]["issues"]
+    assert "changed preserved state" in state["plan"]["negative_prompt"]
 
 
 def test_fallback_negative_prompt_adds_anatomy_only_for_articulated_elements() -> None:
@@ -1469,9 +1588,9 @@ def test_fallback_negative_prompt_adds_anatomy_only_for_articulated_elements() -
     product_prompt = _fallback_negative_prompt("image_edit", ["product.png"], product_analysis)
     person_prompt = _fallback_negative_prompt("image_edit", ["person.png"], person_analysis)
 
-    assert "改变需保留元素的位置关系" in product_prompt
-    assert "多余肢体" not in product_prompt
-    assert "多余肢体" in person_prompt
+    assert "changed preserved spatial relationship" in product_prompt
+    assert "extra limbs" not in product_prompt
+    assert "extra limbs" in person_prompt
 
 
 class ConversationPlanningLLM:

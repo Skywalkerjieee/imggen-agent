@@ -64,15 +64,18 @@ class AcceptanceLLM:
         self.plan_calls.append(kwargs)
         intent = kwargs["intent"]
         prompt = {
-            "text_to_image": "一座雨后的山间小屋，清晰构图与柔和自然光",
-            "image_edit": "只将参考图背景改为雨后温室庭院，保留可见主体与构图",
-            "image_prompt": "紫色月光下的沙漠列车，金色车窗反光",
+            "text_to_image": "a mountain cabin after rain, clear composition, soft natural light",
+            "image_edit": (
+                "change only the reference background to a greenhouse garden after rain, "
+                "preserve the visible subject and composition"
+            ),
+            "image_prompt": "a desert train under violet moonlight with golden reflections in its windows",
         }.get(intent, "")
         return {
             "intent": intent,
             "workflow": kwargs["workflow"],
             "prompt": prompt,
-            "negative_prompt": "文字、水印、模糊",
+            "negative_prompt": "text, watermark, blur",
             "response": "规划已完成。"
             if intent not in {"text_to_image", "image_edit"}
             else "图像已生成。",
@@ -354,7 +357,7 @@ def test_explicit_knowledge_question_uses_registered_rag_tool():
 def test_saved_preference_is_retrieved_in_a_new_session():
     async def run():
         memory = InMemoryMemoryStore()
-        preference = "OpalRain 风格：青绿色调、低饱和度、柔和铜色边缘光"
+        preference = "OpalRain style: teal palette, low saturation, soft copper rim lighting"
         writer, _, _ = _build_graph(
             AcceptanceLLM(
                 "general_chat",
@@ -410,7 +413,7 @@ def test_temporary_style_override_skips_saved_preference_retrieval():
         memory = TrackingMemoryStore()
         await memory.add(
             MemoryItem(
-                text="OpalRain 风格：青绿色调、低饱和度、柔和铜色边缘光",
+                text="OpalRain style: teal palette, low saturation, soft copper rim lighting",
                 memory_type="semantic",
                 metadata={"memory_scope": "user_preference"},
                 user_id="local-user",
@@ -433,8 +436,8 @@ def test_temporary_style_override_skips_saved_preference_retrieval():
     assert state["semantic_memories"] == []
     assert llm.plan_calls[0]["semantic_memories"] == []
     assert memory.search_calls == []
-    assert "紫色月光" in state["plan"]["prompt"]
-    assert "OpalRain 风格" not in state["plan"]["prompt"]
+    assert "violet moonlight" in state["plan"]["prompt"]
+    assert "OpalRain style" not in state["plan"]["prompt"]
     assert comfyui.submissions == []
 
 

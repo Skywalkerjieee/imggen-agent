@@ -37,6 +37,7 @@ P0 的产品与数据决策见 [P0 产品与数据方案](docs/p0-product-data-p
 - Agent 以 LangGraph 编排。FastAPI 提供终端/API 兼容路由、OIDC/BFF、Web 会话与任务 API、素材/记忆及用户 LLM 配置接口。
 - 支持文生图 `text_to_image_z_image_turbo`、图像编辑 `image_edit_qwen_2509` 和 `image_edit_qwen_2511` 模板。2026-11-23 的本机快照确认文生图与 2509 可真实运行；当时 2511 预检因缺少 `qwen_image_edit_2511_bf16.safetensors` 阻断。各部署应按本机安装的模型核对工作流可用性。
 - 图像任务可经过意图识别、上下文检索、规划、确定性复核、用户确认、ComfyUI 预检与提交。参考图编辑可在提示词规划前调用视觉语言模型分析图像；生成后可进行图像分析，并在符合条件时自动尝试一次反思修订。
+- 图像任务的正向提示词和负向提示词统一使用英文，面向用户的解释仍使用中文。这样可以匹配 Anima 等工作流的英文文本编码语义，并为后续英文 tags 知识库保留稳定输入格式。
 - 记忆分为会话工作记忆、语义偏好、情景任务和感知观察。工作记忆由 Checkpointer 管理；其他类型可由记忆存储后端持久化。偏好写入由意图识别授权，图像任务及分析结果可保存为情景或感知记录。
 - 知识库与用户记忆使用独立存储配置。图像任务支持分类器控制的技术知识预取，并始终单独检索适用的提示词编写规范；显式 `knowledge.search` 使用注册工具路由。
 - 每轮请求会生成统一诊断信息，记录 request/session ID、节点耗时、分类与 Planner 降级、检索来源和分数、工具耗时、失败阶段及可恢复警告；Terminal 的 `/inspect` 可以查看最近一次请求的诊断对象。
@@ -191,7 +192,7 @@ ComfyUI 工具明细把 `comfyui.submit` 与 `comfyui.result` 分开记录。前
 
 `tests/test_live_smoke.py` 默认全部跳过，不会仅因为运行普通 `pytest` 就访问本机服务。它包含以下独立检查：
 
-- Ollama/OpenAI-compatible 接口能返回可解析的意图分类和中文结构化规划；
+- Ollama/OpenAI-compatible 接口能返回可解析的意图分类、中文面向用户说明和英文图像提示词；
 - Ollama embedding 与 Qdrant 能写入、检索并隔离临时记忆集合和知识集合；测试结束会删除随机命名的临时集合；
 - ComfyUI 能针对文生图和 2509 图像编辑工作流执行 `/object_info` 预检；
 - 真实文生图提交使用独立开关，默认不会排队生成任务。

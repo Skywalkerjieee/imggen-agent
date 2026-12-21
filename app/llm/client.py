@@ -115,7 +115,7 @@ def _flatten_structured_prompt(value: Any, *, excluded_keys: frozenset[str]) -> 
                 collect(child)
 
     collect(value)
-    return "；".join(dict.fromkeys(parts)) or None
+    return ", ".join(dict.fromkeys(parts)) or None
 
 
 def _compact_memory_context(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -713,7 +713,9 @@ class LocalLLMClient:
                     "knowledge_search, workflow_list, or workflow_check, prompt and negative_prompt may be "
                     "empty and response should contain a concise user-facing answer when appropriate. "
                     "For image_edit, text_to_image, and image_prompt, prompt must be a useful complete "
-                    "positive prompt. Return empty response unless useful. Use null for seed when unused. "
+                    "an English positive prompt, and negative_prompt must be an English list of "
+                    "unwanted visual qualities when needed. Return empty response unless useful. "
+                    "Use null for seed when unused. "
                     f"workflow must be one of: {json.dumps(workflows, ensure_ascii=False)}. "
                     "Echo input_images exactly; never invent local file paths. Use the user's requested "
                     "workflow when available. "
@@ -738,10 +740,11 @@ class LocalLLMClient:
                     "false, never imply this request will be retained as a long-term preference. Only the "
                     "runtime may confirm persistence after a successful write. Do not call memory.search "
                     "unless the user separately asks to recall existing memories. "
-                    "Write negative_prompt as a concise list of unwanted visual qualities when useful; "
-                    "Every explicit visual prohibition in the current request, such as 不要、避免、without, "
-                    "or avoid, must be preserved in negative_prompt instead of being replaced by a generic "
-                    "placeholder such as 'none' or '无特殊负面约束'. "
+                    "Write negative_prompt as a concise English list of unwanted visual qualities "
+                    "when useful. Translate every explicit visual prohibition in the current request "
+                    "into English and preserve it in negative_prompt instead of replacing it with a "
+                    "generic placeholder. "
+                    "Never copy a non-English prohibition verbatim into either prompt field. "
                     "use an empty string when no negative constraints are needed. "
                     "Use prior conversation turns only to resolve references in the current request. "
                     "Semantic memories are reusable user preferences and style defaults. Apply them only "

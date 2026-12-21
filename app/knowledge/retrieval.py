@@ -16,7 +16,10 @@ _IMAGE_INTENTS = frozenset({"text_to_image", "image_edit", "image_prompt"})
 
 # 提示词规范独立于技术知识检索：规范有专用查询，并通过文档元数据筛选，
 # 避免普通工作流资料或任务历史混进 Planner 的写作规则上下文。
-PROMPT_GUIDELINE_QUERY = "图像提示词编写规范 文生图 图像编辑 正向提示词 负向提示词 中文输出"
+PROMPT_GUIDELINE_QUERY = (
+    "图像提示词编写规范 文生图 图像编辑 正向提示词 负向提示词 "
+    "主体 场景 构图 光线 色彩"
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -39,8 +39,11 @@ def build_tool_registry(
 
     async def list_workflows(
         _arguments: BaseModel, _context: ToolInvocationContext
-    ) -> dict[str, list[str]]:
-        return {"workflows": comfyui.workflow_loader.names()}
+    ) -> dict[str, object]:
+        describe = getattr(comfyui.workflow_loader, "describe", None)
+        if callable(describe):
+            return describe()
+        return {"workflows": comfyui.workflow_loader.names(), "defaults": {}}
 
     async def check_workflow(arguments: BaseModel, _context: ToolInvocationContext) -> dict:
         request = WorkflowCheckToolRequest.model_validate(arguments)
