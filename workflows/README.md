@@ -9,7 +9,7 @@ and reference-image editing.
 - `image_edit_qwen_2511.json` edits one to three reference images with the locally installed Qwen-Image-Edit-2511 INT8 ConvRot model.
 - `image_edit_qwen_2511_lightning.json` is the optional four-step Qwen 2511 edit graph and requires the matching 2511 Lightning LoRA.
 
-When the request does not name a workflow, the agent chooses the Z-Image workflow for `text_to_image` intent and the Qwen 2509 workflow for `image_edit` intent, preferring a compatible workflow present in the configured allowlist. Explicit workflow selections remain respected.
+When the request does not name a workflow, the agent chooses the Z-Image workflow for `text_to_image` intent and the Qwen 2509 workflow for `image_edit` intent, preferring a compatible workflow present in the configured allowlist. `workflow_check` does not guess a generation workflow. It checks a named template or lists available templates when no name is provided. Explicit workflow selections remain respected.
 
 `text_to_image_anima_base_v1.json` follows `ComfyUI/blueprints/Text to Image (Anima Base 1.0).json`. It uses the Anima diffusion model, Qwen 3 0.6B text encoder, and Qwen Image VAE. Its baseline is 30 steps at CFG 4 with the `er_sde` sampler and `simple` scheduler.
 

@@ -178,8 +178,8 @@ def test_retrieval_diagnostics_expose_queries_sources_and_scores_without_chunk_t
             return {
                 "intent": kwargs["intent"],
                 "workflow": kwargs["workflow"],
-                "prompt": "雨后的山谷",
-                "negative_prompt": "文字，水印",
+                "prompt": "a valley after rain",
+                "negative_prompt": "text, watermark",
                 "input_images": kwargs["input_images"],
             }
 

@@ -71,10 +71,13 @@ def test_local_llm_client_parses_structured_plan(monkeypatch) -> None:
             "Episodic memories are historical task records, not preferences."
             in payload["messages"][0]["content"]
         )
-        assert "所有面向用户的 response" in payload["messages"][0]["content"]
-        assert "简体中文" in payload["messages"][0]["content"]
-        assert "不要照抄英文句子" in payload["messages"][0]["content"]
-        assert "JSON 字段名、工具名" in payload["messages"][0]["content"]
+        assert "user-facing response text" in payload["messages"][0]["content"]
+        assert "Simplified Chinese" in payload["messages"][0]["content"]
+        assert (
+            "prompt and negative_prompt must be written in English"
+            in payload["messages"][0]["content"]
+        )
+        assert "JSON field names, tool names" in payload["messages"][0]["content"]
         assert "GitHub Flavored Markdown" in payload["messages"][0]["content"]
         assert "每一项独占一行" in payload["messages"][0]["content"]
         return httpx.Response(
@@ -773,12 +776,14 @@ def test_local_llm_client_extracts_text_from_response_object(monkeypatch) -> Non
 def test_local_llm_client_flattens_json_encoded_prompt_structure(monkeypatch) -> None:
     structured_prompt = json.dumps(
         {
-            "主体及其外观": "一位穿着红色连衣裙的女性，长发飘逸，面部表情温柔",
-            "场景及环境": "现代都市公园的黄昏场景，周围有绿树和长椅",
-            "构图与视角": "中景构图，镜头略微仰拍",
-            "光线与氛围": "金色暖调的夕照，营造浪漫氛围",
-            "艺术风格": "写实风格，注重皮肤质感和光影层次",
-            "negative": ["水印", "额外人物"],
+            "subject and appearance": (
+                "a woman in a red dress with flowing hair and a gentle expression"
+            ),
+            "scene and environment": "a modern city park at dusk with trees and benches",
+            "composition and viewpoint": "medium shot from a slightly low camera angle",
+            "lighting and mood": "warm golden sunset light, romantic atmosphere",
+            "art style": "realistic style with detailed skin texture and layered lighting",
+            "negative": ["watermark", "extra people"],
         },
         ensure_ascii=False,
     )
@@ -823,10 +828,10 @@ def test_local_llm_client_flattens_json_encoded_prompt_structure(monkeypatch) ->
     )
 
     assert not plan.prompt.lstrip().startswith("{")
-    assert "一位穿着红色连衣裙的女性" in plan.prompt
-    assert "现代都市公园的黄昏场景" in plan.prompt
-    assert "写实风格" in plan.prompt
-    assert plan.negative_prompt == "水印；额外人物"
+    assert "a woman in a red dress" in plan.prompt
+    assert "modern city park at dusk" in plan.prompt
+    assert "realistic style" in plan.prompt
+    assert plan.negative_prompt == "watermark, extra people"
 
 
 def test_local_llm_client_retries_when_plan_prompt_is_missing(monkeypatch) -> None:
@@ -886,7 +891,7 @@ def test_local_llm_client_retries_when_plan_prompt_is_missing(monkeypatch) -> No
     assert len(requests) == 2
     assert repair_messages[-1]["role"] == "user"
     assert "no non-empty prompt" in repair_messages[-1]["content"]
-    assert "简体中文" in repair_messages[-1]["content"]
+    assert "Simplified Chinese" in repair_messages[-1]["content"]
     assert plan.prompt == "Warm paper lanterns reflect across rain-wet pavement."
 
 

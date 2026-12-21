@@ -578,8 +578,8 @@ class RoutingFixtureLLM:
         return {
             "intent": kwargs["intent"],
             "workflow": kwargs["workflow"],
-            "prompt": "中文图像提示词：主体、场景、构图和光线清晰。" if image_intent else "",
-            "negative_prompt": "文字，水印" if image_intent else "",
+            "prompt": "a clear subject, scene, composition, and lighting" if image_intent else "",
+            "negative_prompt": "text, watermark" if image_intent else "",
             "response": "已完成路由评估。",
             "input_images": kwargs["input_images"],
             "tool_calls": [],
@@ -840,7 +840,11 @@ def test_prompt_guideline_rag_is_independent_of_classifier_disabled_technical_ra
     llm = KnowledgeRoutingLLM(retrieve_knowledge=False)
     guideline = KnowledgeChunk(
         "prompt-guideline",
-        "图像提示词编写规范：文生图和图像编辑均使用中文。正向提示词描述主体、场景、构图、光线、色彩和媒介；负向提示词只列出不希望出现的内容，不能与正向要求冲突。",
+        (
+            "Image prompt guidelines: write positive and negative prompt fields in English. "
+            "Describe the subject, scene, composition, lighting, color, and medium. The negative "
+            "prompt lists unwanted visual qualities and must not conflict with the positive prompt."
+        ),
         "prompt_writing_guidelines.md",
         0,
         {

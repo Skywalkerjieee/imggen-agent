@@ -139,7 +139,7 @@
   },
   {
     "name": "prompt-positive-guideline",
-    "query": "中文正向图像提示词应该怎样描述主体、场景、构图、光线和色彩",
+    "query": "图像提示词应该怎样描述主体、场景、构图、光线和色彩",
     "relevant_sections": [
       "prompt_writing_guidelines.md#通用原则",
       "prompt_writing_guidelines.md#正向提示词"

@@ -165,7 +165,8 @@ class AgentPlan(BaseModel):
 
     intent: Intent
     intent_classifier: str = "unknown"
-    workflow: str = Field(min_length=1)
+    # Non-image tasks and workflow listing requests do not need a target workflow.
+    workflow: str = ""
     # Non-image tasks need not contain generation prompts.
     prompt: str = ""
     negative_prompt: str = ""

@@ -35,7 +35,7 @@
     "name": "disabled-routine-creative-prompt",
     "route": "disabled",
     "intent": "image_prompt",
-    "message": "为漂浮在云海上的图书馆写一段中文图像提示词。",
+    "message": "为漂浮在云海上的图书馆写一段图像提示词。",
     "expected_sources": [],
     "expect_prompt_guidelines": true
   },

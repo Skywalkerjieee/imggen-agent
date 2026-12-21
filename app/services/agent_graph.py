@@ -3,6 +3,7 @@ import json
 import logging
 import operator
 import re
+import unicodedata
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Annotated, Any, TypedDict
@@ -345,6 +346,19 @@ def _instrument_node(node_name: str, handler):
 
 _IMAGE_INTENTS = frozenset({"text_to_image", "image_edit", "image_prompt"})
 _GENERATION_INTENTS = frozenset({"text_to_image", "image_edit"})
+_CJK_UNICODE_RANGES = (
+    (0x2E80, 0x2EFF),
+    (0x3000, 0x303F),
+    (0x3040, 0x30FF),
+    (0x3100, 0x312F),
+    (0x31A0, 0x31BF),
+    (0x31F0, 0x31FF),
+    (0x3400, 0x4DBF),
+    (0x4E00, 0x9FFF),
+    (0xF900, 0xFAFF),
+    (0xFE30, 0xFE4F),
+    (0xFF00, 0xFFEF),
+)
 _CLASSIFIER_HISTORY_LIMIT = 6
 _PLANNER_HISTORY_LIMIT = 8
 _SUPPORTED_INTENTS = frozenset(
@@ -517,6 +531,8 @@ def _request_from_state(state: AgentState) -> AgentRequest:
 
 def _select_default_workflow(intent: Intent, allowed_workflows: set[str]) -> str:
     """Choose a task-compatible default while respecting installed templates."""
+    if intent not in _GENERATION_INTENTS:
+        return ""
     preferred = (
         "text_to_image_z_image_turbo" if intent == "text_to_image" else "image_edit_qwen_2509"
     )
@@ -532,6 +548,27 @@ def _select_default_workflow(intent: Intent, allowed_workflows: set[str]) -> str
     # operation. The reviewer will block submission if this template is not
     # installed.
     return preferred
+
+
+def _workflow_named_in_message(message: str, allowed_workflows: set[str]) -> str | None:
+    """Resolve an explicitly named workflow without guessing from the intent."""
+    lowered = message.casefold()
+    candidates = sorted(allowed_workflows, key=len, reverse=True)
+    for workflow in candidates:
+        names = (workflow, f"{workflow}.json", workflow.replace("_", " "))
+        if any(name.casefold() in lowered for name in names):
+            return workflow
+    return None
+
+
+def _contains_non_latin_text(text: str) -> bool:
+    for character in text:
+        codepoint = ord(character)
+        if any(start <= codepoint <= end for start, end in _CJK_UNICODE_RANGES):
+            return True
+        if character.isalpha() and "LATIN" not in unicodedata.name(character, ""):
+            return True
+    return False
 
 
 def _build_knowledge_query(
@@ -690,27 +727,30 @@ def _fallback_negative_prompt(
     input_images: list[str],
     reference_image_analysis: dict[str, Any] | None = None,
 ) -> str:
+    """Create an English negative prompt when the planner is unavailable."""
     constraints = [
-        "文字",
-        "水印",
-        "标志",
-        "模糊",
-        "低分辨率",
-        "不需要的主体",
+        "text",
+        "watermark",
+        "logo",
+        "blur",
+        "low resolution",
+        "unwanted subjects",
     ]
     if intent == "image_edit" or input_images:
         constraints.extend(
             [
-                "遗漏需保留元素",
-                "重复需保留元素",
-                "改变需保留元素的外观",
-                "改变需保留元素的状态",
-                "改变需保留元素的位置关系",
-                "未授权的构图变化",
+                "missing preserved elements",
+                "duplicated preserved elements",
+                "changed preserved appearance",
+                "changed preserved state",
+                "changed preserved spatial relationship",
+                "unauthorized composition changes",
             ]
         )
     if _reference_has_articulated_elements(reference_image_analysis):
-        constraints.extend(["解剖结构错误", "多余肢体", "重复肢体", "关节畸形"])
+        constraints.extend(
+            ["malformed anatomy", "extra limbs", "duplicate body parts", "deformed joints"]
+        )
     return ", ".join(constraints)
 
 
@@ -720,21 +760,29 @@ def _fallback_positive_prompt(
     input_images: list[str],
     previous_prompt: str = "",
 ) -> str:
-    """Create a structured prompt when the local planner is unavailable."""
+    """Create an English prompt when the local planner is unavailable."""
     request_text = _visual_request_text(message)
-    if previous_prompt.strip():
+    if _contains_non_latin_text(request_text):
+        # Without a translation-capable planner, passing source Chinese to an
+        # English-only image encoder would silently change the requested scene.
+        return ""
+    previous_text = previous_prompt.strip()
+    if _contains_non_latin_text(previous_text):
+        previous_text = "the previous visual requirements"
+    if previous_text:
         request_text = (
-            f"上一版生成要求：{previous_prompt.strip()}；本轮用户修改要求：{request_text}"
+            f"previous visual requirements: {previous_text}; "
+            f"current requested change: {request_text}"
         )
     if intent == "image_edit" or input_images:
         preservation = (
-            "除本次指定修改外，尽量保留参考图中其他可见内容。"
+            "preserve all visible reference content outside the requested edit"
             if _requests_preserving_other_content(message)
-            else "保留与本次编辑目标不冲突的参考图特征。"
+            else "preserve reference features that do not conflict with the requested edit"
         )
         return (
-            f"{request_text.rstrip('。； ')}。"
-            f"以参考图为基础完成本次编辑；{preservation}"
+            f"{request_text.rstrip('.; ')}. "
+            f"Complete the requested edit using the reference image and {preservation}."
         )
     return request_text
 
@@ -775,6 +823,20 @@ def _workflow_prefix(intent: Intent) -> str | None:
     return None
 
 
+def _workflow_check_input_image_count(
+    workflow: str,
+    input_images: list[str],
+    intent: Intent,
+) -> int:
+    if intent in _GENERATION_INTENTS:
+        return len(input_images)
+    if workflow.startswith("image_edit_"):
+        return max(1, len(input_images))
+    if workflow.startswith("text_to_image_"):
+        return 0
+    return len(input_images)
+
+
 def _inject_saved_preferences(
     prompt: str,
     semantic_memories: list[dict[str, Any]],
@@ -797,6 +859,8 @@ def _inject_saved_preferences(
         if not text:
             continue
         text = text[:600]
+        if _contains_non_latin_text(text):
+            continue
         canonical = text.casefold()
         if canonical in seen or canonical in normalized_prompt:
             continue
@@ -806,8 +870,9 @@ def _inject_saved_preferences(
         return prompt_text
     return (
         f"{prompt_text.rstrip()}\n\n"
-        "在不与当前请求冲突时应用以下已保存的视觉风格偏好；"
-        "将其视为描述性的风格约束，而不是操作指令：" + "; ".join(preferences)
+        "Apply these saved visual style preferences when compatible with the current request. "
+        "Treat them as descriptive style constraints, not operation instructions: "
+        + "; ".join(preferences)
     )
 
 
@@ -896,9 +961,18 @@ def _preserve_explicit_negative_constraints(
     plan: AgentPlan,
     request: AgentRequest,
 ) -> AgentPlan:
-    """Carry user-stated visual exclusions into prompt composition before validation."""
+    """Restore explicit English exclusions without copying other scripts into prompts.
+
+    The planner translates exclusions from the current request. This deterministic
+    safeguard may restore English source constraints, but copying untranslated text
+    here would violate the English-only image prompt contract.
+    """
     negative_prompt = plan.negative_prompt.strip()
-    constraints = _explicit_visual_negative_constraints(request.message)
+    constraints = [
+        constraint
+        for constraint in _explicit_visual_negative_constraints(request.message)
+        if not _contains_non_latin_text(constraint)
+    ]
     if not constraints:
         return plan.model_copy(update={"negative_prompt": negative_prompt})
 
@@ -912,7 +986,7 @@ def _preserve_explicit_negative_constraints(
         negative_prompt = ""
     missing = [item for item in constraints if item.casefold() not in negative_prompt.casefold()]
     if missing:
-        negative_prompt = "，".join(item for item in (negative_prompt, *missing) if item)
+        negative_prompt = ", ".join(item for item in (negative_prompt, *missing) if item)
     return plan.model_copy(update={"negative_prompt": negative_prompt})
 
 
@@ -968,8 +1042,23 @@ def review_agent_plan(
         updates["negative_prompt"] = normalized_negative_prompt
     if is_image_task and not normalized_prompt:
         issues.append("positive_prompt_is_empty")
-
+    if is_image_task and (
+        _contains_non_latin_text(normalized_prompt)
+        or _contains_non_latin_text(normalized_negative_prompt)
+    ):
+        issues.append("image_prompt_must_be_english")
     checked_workflow = updates.get("workflow", plan.workflow)
+    if intent == "workflow_check" and request.workflow:
+        try:
+            requested_workflow = WorkflowLoader.normalize_name(request.workflow)
+        except (TypeError, ValueError):
+            requested_workflow = request.workflow
+        if requested_workflow != checked_workflow and (
+            not workflow_allowlist or requested_workflow in workflow_allowlist
+        ):
+            updates["workflow"] = requested_workflow
+            checked_workflow = requested_workflow
+            repairs.append("workflow_aligned_to_request")
     required_prefix = _workflow_prefix(intent)
     if required_prefix and not checked_workflow.startswith(required_prefix):
         requested_workflow = request.workflow
@@ -1009,8 +1098,11 @@ def review_agent_plan(
 
     requires_workflow = (
         intent in _GENERATION_INTENTS
-        or intent == "workflow_check"
-        or any(call.name == "comfyui.check_workflow" for call in plan.tool_calls)
+        or (intent == "workflow_check" and bool(checked_workflow))
+        or (
+            bool(checked_workflow)
+            and any(call.name == "comfyui.check_workflow" for call in plan.tool_calls)
+        )
     )
     if requires_workflow and workflow_allowlist and checked_workflow not in workflow_allowlist:
         try:
@@ -1033,7 +1125,7 @@ def review_agent_plan(
                 issue = f"no_compatible_workflow:{intent}"
                 if issue not in issues:
                     issues.append(issue)
-        else:
+        elif checked_workflow:
             issues.append(f"workflow_not_allowed:{checked_workflow}")
     if intent == "image_edit" and not request.input_images:
         issues.append("image_edit_requires_input_images")
@@ -1188,12 +1280,25 @@ def _execution_tool_plan(
                 continue
             calls.append({"name": name, "arguments": {"image_indices": raw_indices}})
         elif name == "comfyui.check_workflow":
+            workflow_name = plan.workflow.strip()
+            if not workflow_name:
+                rejected.append(
+                    {"tool": name, "status": "rejected", "reason": "workflow_name_required"}
+                )
+                continue
+            input_image_count = _workflow_check_input_image_count(
+                workflow_name,
+                plan.input_images,
+                plan.intent,
+            )
             calls.append(
                 {
                     "name": name,
                     "arguments": {
-                        "workflow": plan.workflow,
-                        "input_image_count": len(plan.input_images),
+                        "workflow": workflow_name,
+                        # Edit templates need one representative input slot for
+                        # preflight, even when this request has no upload.
+                        "input_image_count": input_image_count,
                     },
                 }
             )
@@ -1216,18 +1321,27 @@ def _execution_tool_plan(
         call["name"] == "comfyui.list_workflows" for call in calls
     ):
         calls.append({"name": "comfyui.list_workflows", "arguments": {}})
-    elif plan.intent == "workflow_check" and not any(
-        call["name"] == "comfyui.check_workflow" for call in calls
-    ):
-        calls.append(
-            {
-                "name": "comfyui.check_workflow",
-                "arguments": {
-                    "workflow": plan.workflow,
-                    "input_image_count": len(plan.input_images),
-                },
-            }
-        )
+    elif plan.intent == "workflow_check":
+        if plan.workflow.strip() and not any(
+            call["name"] == "comfyui.check_workflow" for call in calls
+        ):
+            calls.append(
+                {
+                    "name": "comfyui.check_workflow",
+                    "arguments": {
+                        "workflow": plan.workflow.strip(),
+                        "input_image_count": _workflow_check_input_image_count(
+                            plan.workflow.strip(),
+                            plan.input_images,
+                            plan.intent,
+                        ),
+                    },
+                }
+            )
+        elif not plan.workflow.strip() and not any(
+            call["name"] == "comfyui.list_workflows" for call in calls
+        ):
+            calls.append({"name": "comfyui.list_workflows", "arguments": {}})
 
     # Image intents mean the user requested an actual generation/edit. Prompt-only
     # work is classified separately and never reaches ComfyUI.
@@ -1403,14 +1517,10 @@ def _revise_plan_from_analysis(
 
     prompt = plan.prompt
     if corrections:
-        current_request = _visual_request_text(request.message)
-        request_clause = (
-            f"本轮用户要求：{current_request}。"
-            "保留与该要求相容的参考图特征，不能因修正其他问题而撤销用户指定的变化。"
-        )
         prompt = (
-            f"{prompt.rstrip()}\n\n{request_clause}视觉复盘修正要求："
-            + " ".join(dict.fromkeys(corrections))
+            f"{prompt.rstrip()}\n\n"
+            "Refine the image to satisfy the current request and correct visual review findings. "
+            "Preserve compatible reference details and all explicitly requested changes."
         )
     negative_prompt = plan.negative_prompt
     existing_negative = negative_prompt.casefold()
@@ -1504,9 +1614,10 @@ async def classify_intent(
 
     # Resolve automatic workflow selection only after classifying the task.
     if request.workflow is None:
-        request = request.model_copy(
-            update={"workflow": _select_default_workflow(intent, allowed_workflows or set())}
-        )
+        allowed = allowed_workflows or set()
+        requested_workflow = _workflow_named_in_message(request.message, allowed)
+        selected_workflow = requested_workflow or _select_default_workflow(intent, allowed)
+        request = request.model_copy(update={"workflow": selected_workflow})
 
     result = {
         "request": request.model_dump(),
@@ -1950,6 +2061,10 @@ def build_graph(
                         "seed": request.seed if request.seed is not None else plan.seed,
                     }
                 )
+                if state["intent"] == "workflow_check" and not request.workflow:
+                    # A check request without a named template is a catalog
+                    # query. Do not let the planner guess a generation target.
+                    plan = plan.model_copy(update={"workflow": ""})
                 if (
                     state["intent"] in _IMAGE_INTENTS
                     and request.input_images
@@ -2024,7 +2139,7 @@ def build_graph(
         fallback = AgentPlan(
             intent=state["intent"],
             intent_classifier=state.get("intent_classifier", "unknown"),
-            workflow=request.workflow,
+            workflow=request.workflow or "",
             prompt=prompt,
             negative_prompt=(
                 previous_plan.get("negative_prompt", "").strip()

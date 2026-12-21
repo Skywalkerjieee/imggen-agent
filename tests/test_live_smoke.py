@@ -48,7 +48,7 @@ def test_live_ollama_returns_structured_classification_and_plan() -> None:
     )
 
     async def run():
-        message = "请只生成一段中文图像提示词，不要生成图片：雨后清晨的山间图书馆。"
+        message = "请生成一段图像提示词，但不要提交图片：雨后清晨的山间图书馆。"
         classification = await client.classify_request(
             message=message,
             input_images=[],
@@ -78,7 +78,7 @@ def test_live_ollama_returns_structured_classification_and_plan() -> None:
     assert plan.intent == "image_prompt"
     assert plan.workflow == "text_to_image_z_image_turbo"
     assert plan.prompt.strip()
-    assert _contains_chinese(plan.prompt)
+    assert not _contains_chinese(plan.prompt)
     assert plan.input_images == []
 
 
@@ -213,8 +213,8 @@ def test_live_comfyui_real_submission_produces_an_output_image() -> None:
     async def run():
         submitted = await tool.submit(
             workflow_name="text_to_image_z_image_turbo",
-            prompt="用于真实依赖冒烟测试的简洁蓝色玻璃球，纯净背景，柔和棚拍光线",
-            negative_prompt="文字，水印，模糊，低分辨率",
+            prompt="a simple blue glass sphere on a clean background, soft studio lighting",
+            negative_prompt="text, watermark, blur, low resolution",
             input_images=[],
             seed=20261117,
             dry_run=False,

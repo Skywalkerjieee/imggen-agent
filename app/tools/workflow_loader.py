@@ -37,6 +37,44 @@ class WorkflowLoader:
         """Return workflow names that are available to the agent."""
         return sorted(path.stem for path in self.workflow_dir.glob("*.json"))
 
+    def describe(self) -> dict[str, Any]:
+        """Return installed templates with task and input requirements."""
+        names = self.names()
+
+        def task_type(name: str) -> str:
+            if name.startswith("text_to_image_"):
+                return "text_to_image"
+            if name.startswith("image_edit_"):
+                return "image_edit"
+            return "unknown"
+
+        def default_for(task: str) -> str | None:
+            preferred = {
+                "text_to_image": "text_to_image_z_image_turbo",
+                "image_edit": "image_edit_qwen_2509",
+            }[task]
+            if preferred in names:
+                return preferred
+            compatible = sorted(name for name in names if task_type(name) == task)
+            return compatible[0] if compatible else None
+
+        return {
+            "workflows": names,
+            "workflow_details": [
+                {
+                    "name": name,
+                    "task_type": task_type(name),
+                    "requires_input_images": task_type(name) == "image_edit",
+                    "max_input_images": 3 if task_type(name) == "image_edit" else 0,
+                }
+                for name in names
+            ],
+            "defaults": {
+                "text_to_image": default_for("text_to_image"),
+                "image_edit": default_for("image_edit"),
+            },
+        }
+
     def _replace(self, value: Any, replacements: dict[str, Any]) -> Any:
         if isinstance(value, dict):
             return {key: self._replace(item, replacements) for key, item in value.items()}

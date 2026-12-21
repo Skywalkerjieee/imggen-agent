@@ -6,10 +6,16 @@
 
 
 OUTPUT_LANGUAGE_POLICY = (
-    "语言策略：所有面向用户的 response、正向提示词 prompt 和负向提示词 "
-    "negative_prompt 必须使用简体中文。即使用户请求、历史记录、记忆、知识或工具结果是英文，"
-    "也要将其含义用简体中文改写，不要照抄英文句子。仅保留模型名称、工作流名称、文件路径、"
-    "专有名词和确有必要的技术标记原文；JSON 字段名、工具名、工作流标识和内部枚举值保持英文。"
+    "Language policy: all user-facing response text must use Simplified Chinese (简体中文). "
+    "For image_prompt, text_to_image, and image_edit tasks, prompt and "
+    "negative_prompt must be written in English and must not contain CJK characters. "
+    "Translate the user's visual request, explicit exclusions, and any applicable "
+    "saved preferences or visual guidance into precise English instead of copying "
+    "non-English text. Use an established English or romanized form for names in "
+    "image prompts. Do not copy English sentences "
+    "into a Chinese user-facing response. Keep model names, workflow names, file "
+    "paths, JSON field names, tool names, and internal enum values in their required "
+    "original form."
 )
 
 
