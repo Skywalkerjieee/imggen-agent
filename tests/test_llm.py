@@ -580,7 +580,9 @@ def test_local_llm_client_repairs_partial_plan(monkeypatch) -> None:
 
     assert plan.intent == "text_to_image"
     assert plan.workflow == "image_edit_qwen_2509"
-    assert plan.prompt == "A rainy city alley"
+    assert plan.prompt == "A rainy city alley, high quality"
+    assert plan.content_prompt == "A rainy city alley"
+    assert plan.quality_tags == ["high quality"]
     assert plan.negative_prompt == ""
     assert plan.input_images == []
     assert plan.seed is None
@@ -722,7 +724,9 @@ def test_local_llm_client_discards_prompt_only_response_object(monkeypatch) -> N
         )
     )
 
-    assert plan.prompt == "A quiet lakeside cabin at sunrise"
+    assert plan.prompt == "A quiet lakeside cabin at sunrise, high quality"
+    assert plan.content_prompt == "A quiet lakeside cabin at sunrise"
+    assert plan.quality_tags == ["high quality"]
     assert plan.response == ""
 
 

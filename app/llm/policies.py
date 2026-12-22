@@ -4,6 +4,7 @@
 知识库检索结果。这样即使没有命中知识库，所有用户可见输出仍保持一致。
 """
 
+import re
 
 OUTPUT_LANGUAGE_POLICY = (
     "Language policy: all user-facing response text must use Simplified Chinese (简体中文). "
@@ -17,6 +18,70 @@ OUTPUT_LANGUAGE_POLICY = (
     "paths, JSON field names, tool names, and internal enum values in their required "
     "original form."
 )
+
+
+def compile_positive_prompt(
+    content_prompt: str,
+    quality_tags: list[str],
+    *,
+    workflow: str = "",
+    retrieved_prompt_tags: list[dict] | None = None,
+) -> tuple[str, list[str]]:
+    """Render text-to-image content and quality tags into the existing prompt field."""
+
+    content = content_prompt.strip()
+    tags: list[str] = []
+
+    def add_tag(raw: object) -> None:
+        tag = " ".join(str(raw).split()).strip(" ,")
+        if tag and tag.casefold() not in {item.casefold() for item in tags}:
+            tags.append(tag)
+
+    if workflow == "text_to_image_anima_base_v1":
+        # Anima 的基础质量 tags 来自用户实测约束，在知识检索失败时也需保留。
+        add_tag("masterpiece")
+        add_tag("best quality")
+    retrieved_quality_entries: list[tuple[str, dict]] = []
+    for item in retrieved_prompt_tags or []:
+        metadata = item.get("metadata", {})
+        if not isinstance(metadata, dict) or metadata.get("prompt_role") != "quality":
+            continue
+        retrieved_quality_entries.append((str(metadata.get("model_family", "generic")), metadata))
+
+    # Generic baseline tags apply only when retrieval found no model-specific rule.
+    # Otherwise a generic requirement such as `high quality` can conflict with the
+    # model's own minimum set and leak into every compiled prompt.
+    model_specific_entries = [
+        metadata for family, metadata in retrieved_quality_entries if family != "generic"
+    ]
+    selected_entries = model_specific_entries or [
+        metadata for _family, metadata in retrieved_quality_entries
+    ]
+    for metadata in selected_entries:
+        required_tags = metadata.get("required_tags", [])
+        if isinstance(required_tags, str):
+            required_tags = [required_tags]
+        if isinstance(required_tags, list):
+            for tag in required_tags:
+                add_tag(tag)
+    for tag in quality_tags:
+        add_tag(tag)
+    if not tags:
+        add_tag("high quality")
+    rendered_tags = [
+        tag
+        for tag in tags
+        if re.search(rf"(?<!\w){re.escape(tag)}(?!\w)", content, flags=re.IGNORECASE) is None
+    ]
+    prompt = content
+    if rendered_tags:
+        rendered_content = content.rstrip().rstrip(".,;:!?")
+        prompt = (
+            f"{rendered_content}, {', '.join(rendered_tags)}"
+            if rendered_content
+            else ", ".join(rendered_tags)
+        )
+    return prompt, tags
 
 
 OUTPUT_MARKDOWN_POLICY = (

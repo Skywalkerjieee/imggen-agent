@@ -1556,7 +1556,7 @@ def test_chinese_echoed_prompt_is_blocked_without_translation() -> None:
     assert state["plan"]["planner"] == "llm"
     assert state["status"] == "failed"
     assert state["plan_review"]["status"] == "blocked"
-    assert "positive_prompt_is_empty" in state["plan_review"]["issues"]
+    assert "image_prompt_must_be_english" in state["plan_review"]["issues"]
     assert "changed preserved state" in state["plan"]["negative_prompt"]
 
 
