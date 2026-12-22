@@ -696,6 +696,8 @@ def _response_from_state(state: dict) -> AgentResponse:
         retrieved_knowledge=state.get("retrieved_knowledge", []),
         prompt_guideline_query=state.get("prompt_guideline_query", ""),
         retrieved_prompt_guidelines=state.get("retrieved_prompt_guidelines", []),
+        prompt_tag_query=state.get("prompt_tag_query", ""),
+        retrieved_prompt_tags=state.get("retrieved_prompt_tags", []),
         reference_image_analysis=state.get("reference_image_analysis", {}),
         image_analysis=state.get("image_analysis", {}),
         reflection_history=state.get("reflection_history", []),

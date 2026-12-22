@@ -169,6 +169,10 @@ class AgentPlan(BaseModel):
     workflow: str = ""
     # Non-image tasks need not contain generation prompts.
     prompt: str = ""
+    # Text-to-image compilation keeps content sentences and quality tags separate
+    # while retaining `prompt` as the flattened ComfyUI-compatible value.
+    content_prompt: str = ""
+    quality_tags: list[str] = Field(default_factory=list)
     negative_prompt: str = ""
     response: str = ""
     input_images: list[str] = Field(default_factory=list, max_length=3)
@@ -301,6 +305,8 @@ class AgentResponse(BaseModel):
     retrieved_knowledge: list[dict[str, Any]] = Field(default_factory=list)
     prompt_guideline_query: str = ""
     retrieved_prompt_guidelines: list[dict[str, Any]] = Field(default_factory=list)
+    prompt_tag_query: str = ""
+    retrieved_prompt_tags: list[dict[str, Any]] = Field(default_factory=list)
     reference_image_analysis: dict[str, Any] = Field(default_factory=dict)
     image_analysis: dict[str, Any] = Field(default_factory=dict)
     reflection_history: list[dict[str, Any]] = Field(default_factory=list)

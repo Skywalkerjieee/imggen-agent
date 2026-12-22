@@ -20,6 +20,16 @@ PROMPT_GUIDELINE_QUERY = (
     "图像提示词编写规范 文生图 图像编辑 正向提示词 负向提示词 "
     "主体 场景 构图 光线 色彩"
 )
+PROMPT_TAG_QUERY = (
+    "image prompt quality tags masterpiece best quality aesthetic detailed illustration "
+    "image editing preserve requested changes"
+)
+
+_PROMPT_MODEL_FAMILIES = {
+    "text_to_image_anima_base_v1": "anima",
+    "image_edit_qwen_2511": "qwen_image_edit_2511",
+    "image_edit_qwen_2511_lightning": "qwen_image_edit_2511",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +315,43 @@ class KnowledgeRetriever:
             return common_sections.get(title, 6), position
 
         ordered = [result for _position, result in sorted(matching, key=priority)]
+        return _deduplicate_ranked_results(ordered, safe_limit)
+
+    async def search_prompt_tags(
+        self,
+        intent: Intent,
+        workflow: str,
+        limit: int | None = None,
+    ) -> list[KnowledgeSearchResult]:
+        """只返回适用于当前意图与工作流模型族的提示词 tags。"""
+
+        if intent not in _IMAGE_INTENTS:
+            return []
+        safe_limit = self.default_limit if limit is None else max(1, min(20, int(limit)))
+        model_family = _PROMPT_MODEL_FAMILIES.get(workflow, "generic")
+        candidates = await self.search(PROMPT_TAG_QUERY, limit=max(20, safe_limit * 4))
+        matching: list[tuple[int, int, KnowledgeSearchResult]] = []
+        for position, result in enumerate(candidates):
+            metadata = result.chunk.metadata or {}
+            if metadata.get("knowledge_type") != "prompt_tags":
+                continue
+            applies_to = metadata.get("applies_to", [])
+            if isinstance(applies_to, str):
+                applies_to = [applies_to]
+            if intent not in applies_to:
+                continue
+            named_workflows = metadata.get("workflow_names", [])
+            if isinstance(named_workflows, str):
+                named_workflows = [named_workflows]
+            if named_workflows and workflow not in named_workflows:
+                continue
+            entry_family = str(metadata.get("model_family", "generic"))
+            if entry_family not in {"generic", model_family}:
+                continue
+            family_priority = 0 if entry_family == model_family and model_family != "generic" else 1
+            matching.append((family_priority, position, result))
+
+        ordered = [result for _priority, _position, result in sorted(matching)]
         return _deduplicate_ranked_results(ordered, safe_limit)
 
     async def search_for_task(

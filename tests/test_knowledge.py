@@ -17,6 +17,7 @@ from app.knowledge.models import KnowledgeChunk, KnowledgeSearchResult
 from app.knowledge.retrieval import KnowledgeRetriever, serialize_unique_knowledge
 from app.knowledge.store import InMemoryKnowledgeStore, QdrantKnowledgeStore
 from app.llm.client import LocalLLMClient
+from app.llm.policies import compile_positive_prompt
 from app.memory.store import InMemoryMemoryStore
 from app.schemas import AgentRequest
 from app.services.agent_graph import _build_knowledge_query, build_graph, run_agent
@@ -141,6 +142,9 @@ def test_project_knowledge_corpus_exceeds_retrieval_limit_with_topic_chunks() ->
         "image_generation_basics.md",
         "knowledge_and_memory.md",
         "model_compatibility.md",
+        "prompt_tags_anima.md",
+        "prompt_tags_common.md",
+        "prompt_tags_qwen_2511.md",
         "prompt_writing_guidelines.md",
         "workflow_inputs.md",
         "workflow_troubleshooting.md",
@@ -156,7 +160,7 @@ def test_prompt_guidelines_use_generic_reference_elements() -> None:
     assert "不得把原背景植物、建筑、天气或装饰误写成保留对象" in text
     assert "只有参考图明确包含人物" in text
     assert "正向提示词字段只包含画面内容与视觉处理" in text
-    assert "通常控制在一至三句" in text
+    assert "不限制句子数量或提示词总长度" in text
 
 
 def test_in_memory_knowledge_store_returns_normalized_scores_for_english_and_chinese() -> None:
@@ -528,6 +532,7 @@ class KnowledgeRoutingLLM:
 
     async def plan(self, **kwargs):
         self.prompt_guidelines = kwargs.get("prompt_guidelines", [])
+        self.prompt_tags = kwargs.get("prompt_tags", [])
         tool_calls = []
         if self.tool_query is not None:
             query = kwargs["message"] if self.tool_query == "__request__" else self.tool_query
@@ -832,7 +837,10 @@ def test_classifier_can_disable_automatic_rag_for_routine_image_prompt() -> None
     assert state["knowledge_query"] == ""
     assert state["retrieved_knowledge"] == []
     assert state["prompt_guideline_query"]
-    assert knowledge.queries == [(state["prompt_guideline_query"], 20)]
+    assert knowledge.queries == [
+        (state["prompt_guideline_query"], 20),
+        (state["prompt_tag_query"], 20),
+    ]
 
 
 def test_prompt_guideline_rag_is_independent_of_classifier_disabled_technical_rag() -> None:
@@ -861,9 +869,22 @@ def test_prompt_guideline_rag_is_independent_of_classifier_disabled_technical_ra
         0,
         {"knowledge_type": "technical"},
     )
+    common_tags = KnowledgeChunk(
+        "common-prompt-tags",
+        "Image quality tags include high quality, detailed finish, and clean rendering.",
+        "prompt_tags_common.md",
+        0,
+        {
+            "knowledge_type": "prompt_tags",
+            "prompt_role": "quality",
+            "applies_to": ["image_prompt", "text_to_image"],
+            "model_family": "generic",
+            "required_tags": ["high quality"],
+        },
+    )
 
     async def run():
-        await knowledge.replace_all([guideline, technical])
+        await knowledge.replace_all([guideline, technical, common_tags])
         graph = build_graph(
             CompletedComfyUITool(),
             InMemoryMemoryStore(),
@@ -886,6 +907,11 @@ def test_prompt_guideline_rag_is_independent_of_classifier_disabled_technical_ra
     ]
     assert llm.prompt_guidelines == state["retrieved_prompt_guidelines"]
     assert state["prompt_guideline_query"]
+    assert [item["source"] for item in state["retrieved_prompt_tags"]] == [
+        "prompt_tags_common.md"
+    ]
+    assert llm.prompt_tags == state["retrieved_prompt_tags"]
+    assert "high quality" in state["plan"]["prompt"]
 
 
 def test_project_prompt_guidelines_prioritize_image_edit_specific_section() -> None:
@@ -912,6 +938,92 @@ def test_project_prompt_guidelines_prioritize_image_edit_specific_section() -> N
     assert "正向提示词" in titles
     assert "负向提示词" in titles
     assert all(result.chunk.source == "prompt_writing_guidelines.md" for result in results)
+
+
+def test_prompt_tag_retrieval_includes_common_and_only_matching_model_tags() -> None:
+    store = InMemoryKnowledgeStore(score_threshold=0.2)
+    chunks = [
+        KnowledgeChunk(
+            "common-quality",
+            "Image quality tags: high quality, detailed finish, clean rendering.",
+            "prompt_tags_common.md",
+            0,
+            {
+                "knowledge_type": "prompt_tags",
+                "prompt_role": "quality",
+                "applies_to": ["text_to_image"],
+                "model_family": "generic",
+                "required_tags": ["high quality"],
+            },
+        ),
+        KnowledgeChunk(
+            "anima-quality",
+            "Anima image quality tags: masterpiece, best quality, very aesthetic.",
+            "prompt_tags_anima.md",
+            0,
+            {
+                "knowledge_type": "prompt_tags",
+                "prompt_role": "quality",
+                "applies_to": ["text_to_image"],
+                "model_family": "anima",
+                "workflow_names": ["text_to_image_anima_base_v1"],
+                "required_tags": ["masterpiece", "best quality"],
+            },
+        ),
+        KnowledgeChunk(
+            "qwen-edit",
+            "Qwen image editing should preserve the requested content and reference image.",
+            "prompt_tags_qwen_2511.md",
+            0,
+            {
+                "knowledge_type": "prompt_tags",
+                "prompt_role": "editing",
+                "applies_to": ["image_edit"],
+                "model_family": "qwen_image_edit_2511",
+                "workflow_names": ["image_edit_qwen_2511"],
+            },
+        ),
+    ]
+
+    async def run():
+        await store.replace_all(chunks)
+        retriever = KnowledgeRetriever(store)
+        anima = await retriever.search_prompt_tags(
+            "text_to_image", "text_to_image_anima_base_v1"
+        )
+        qwen = await retriever.search_prompt_tags("image_edit", "image_edit_qwen_2511")
+        return anima, qwen
+
+    anima, qwen = asyncio.run(run())
+
+    assert {result.chunk.source for result in anima} == {
+        "prompt_tags_common.md",
+        "prompt_tags_anima.md",
+    }
+    assert next(result.chunk.source for result in anima) == "prompt_tags_anima.md"
+    assert [result.chunk.source for result in qwen] == ["prompt_tags_qwen_2511.md"]
+
+    anima_prompt, anima_tags = compile_positive_prompt(
+        "A quiet garden under the moon.",
+        ["very aesthetic"],
+        workflow="text_to_image_anima_base_v1",
+        retrieved_prompt_tags=serialize_unique_knowledge(anima),
+    )
+    assert anima_prompt == (
+        "A quiet garden under the moon, masterpiece, best quality, very aesthetic"
+    )
+    assert anima_tags == ["masterpiece", "best quality", "very aesthetic"]
+
+    generic_prompt, generic_tags = compile_positive_prompt(
+        "A quiet garden under the moon.",
+        [],
+        workflow="text_to_image_z_image_turbo",
+        retrieved_prompt_tags=serialize_unique_knowledge(
+            [result for result in anima if result.chunk.metadata["model_family"] == "generic"]
+        ),
+    )
+    assert generic_prompt == "A quiet garden under the moon, high quality"
+    assert generic_tags == ["high quality"]
 
 
 def test_non_image_intent_does_not_search_or_inject_prompt_guidelines() -> None:
@@ -954,9 +1066,10 @@ def test_automatic_rag_rejects_duplicate_planner_knowledge_search() -> None:
     )
 
     # 第一次调用来自自动 RAG；Planner 的同请求查询应被工具策略拒绝。
-    assert len(knowledge.queries) == 2
+    assert len(knowledge.queries) == 3
     assert knowledge.queries[0][0] == state["knowledge_query"]
     assert knowledge.queries[1][0] == state["prompt_guideline_query"]
+    assert knowledge.queries[2][0] == state["prompt_tag_query"]
     assert any(
         item.get("reason") == "knowledge_context_already_retrieved"
         for item in state["tool_call_results"]
@@ -987,10 +1100,11 @@ def test_automatic_rag_allows_distinct_explicit_knowledge_search() -> None:
         )
     )
 
-    assert len(knowledge.queries) == 3
+    assert len(knowledge.queries) == 4
     assert knowledge.queries[0][0] == state["knowledge_query"]
     assert knowledge.queries[1][0] == state["prompt_guideline_query"]
-    assert knowledge.queries[2][0] == explicit_query
+    assert knowledge.queries[2][0] == state["prompt_tag_query"]
+    assert knowledge.queries[3][0] == explicit_query
     assert any(
         item.get("tool") == "knowledge.search" and item.get("status") == "success"
         for item in state["tool_call_results"]
@@ -1024,7 +1138,8 @@ def test_agentic_rag_executes_bounded_deduplicated_query_plan() -> None:
     ]
     assert [query for query, _limit in knowledge.queries[:3]] == state["knowledge_queries"]
     assert knowledge.queries[3][0] == state["prompt_guideline_query"]
-    assert len(knowledge.queries) == 4
+    assert knowledge.queries[4][0] == state["prompt_tag_query"]
+    assert len(knowledge.queries) == 5
 
 
 def test_multi_query_retrieval_prioritizes_chunks_confirmed_by_multiple_queries() -> None:
@@ -1221,12 +1336,15 @@ def test_automatic_rag_search_receives_constructed_query_not_prior_prompt() -> N
         def __init__(self):
             self.query = None
             self.prompt_guideline_query = None
+            self.prompt_tag_query = None
 
         async def search(self, query: str, limit: int = 4):
             if self.query is None:
                 self.query = query
-            else:
+            elif self.prompt_guideline_query is None:
                 self.prompt_guideline_query = query
+            else:
+                self.prompt_tag_query = query
             return []
 
     knowledge = RecordingKnowledgeStore()
@@ -1257,6 +1375,7 @@ def test_automatic_rag_search_receives_constructed_query_not_prior_prompt() -> N
 
     assert knowledge.query == state["knowledge_query"]
     assert knowledge.prompt_guideline_query == state["prompt_guideline_query"]
+    assert knowledge.prompt_tag_query == state["prompt_tag_query"]
     assert "暴雨天气" in knowledge.query
     assert "列车场景" in knowledge.query
     assert "purple moonlight" not in knowledge.query
@@ -1276,8 +1395,10 @@ class CapturingLLM(LocalLLMClient):
                         "content": json.dumps(
                             {
                                 "intent": "text_to_image",
-                                "workflow": "image_edit_qwen_2509",
-                                "prompt": "workflow prompt",
+                                "workflow": "text_to_image_anima_base_v1",
+                                "content_prompt": "A small house under soft daylight.",
+                                "quality_tags": ["very aesthetic"],
+                                "prompt": "A small house under soft daylight.",
                                 "input_images": [],
                                 "seed": None,
                                 "requires_human_confirmation": False,
@@ -1296,7 +1417,7 @@ def test_local_llm_client_sends_retrieved_knowledge() -> None:
         client.plan(
             message="Generate a poster",
             intent="text_to_image",
-            workflow="image_edit_qwen_2509",
+            workflow="text_to_image_anima_base_v1",
             input_images=[],
             knowledge=[{"text": "Use the Qwen workflow", "source": "guide.md"}],
             prompt_guidelines=[
@@ -1305,15 +1426,34 @@ def test_local_llm_client_sends_retrieved_knowledge() -> None:
                     "source": "prompt_rules.md",
                 }
             ],
+            prompt_tags=[
+                {
+                    "text": "Anima quality requirements.",
+                    "source": "prompt_tags_anima.md",
+                    "metadata": {
+                        "knowledge_type": "prompt_tags",
+                        "prompt_role": "quality",
+                        "model_family": "anima",
+                        "required_tags": ["masterpiece", "best quality"],
+                    },
+                }
+            ],
         )
     )
 
     request_payload = json.loads(client.messages[-1]["content"])
-    assert plan.prompt == "workflow prompt"
+    assert plan.content_prompt == "A small house under soft daylight."
+    assert plan.quality_tags == ["masterpiece", "best quality", "very aesthetic"]
+    assert plan.prompt == (
+        "A small house under soft daylight, masterpiece, best quality, very aesthetic"
+    )
     assert request_payload["context_partitions"]["retrieved_knowledge"][0]["source"] == "guide.md"
     assert (
         request_payload["context_partitions"]["prompt_writing_guidelines"][0]["source"]
         == "prompt_rules.md"
+    )
+    assert request_payload["context_partitions"]["retrieved_prompt_tags"][0]["source"] == (
+        "prompt_tags_anima.md"
     )
     assert "factual reference" in client.messages[0]["content"]
     assert "editorial standards only" in client.messages[0]["content"]

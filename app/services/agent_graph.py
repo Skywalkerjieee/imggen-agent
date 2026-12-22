@@ -16,12 +16,14 @@ from langgraph.types import interrupt
 from app.knowledge.models import KnowledgeStore
 from app.knowledge.retrieval import (
     PROMPT_GUIDELINE_QUERY,
+    PROMPT_TAG_QUERY,
     KnowledgeRetriever,
     build_knowledge_query,
     normalize_query,
     serialize_unique_knowledge,
 )
 from app.llm.client import LocalLLMClient
+from app.llm.policies import compile_positive_prompt
 from app.memory.classifier import (
     default_importance,
     extract_preference_text,
@@ -73,6 +75,8 @@ class AgentState(TypedDict, total=False):
     retrieved_knowledge: list[dict[str, Any]]
     prompt_guideline_query: str
     retrieved_prompt_guidelines: list[dict[str, Any]]
+    prompt_tag_query: str
+    retrieved_prompt_tags: list[dict[str, Any]]
     plan: dict[str, Any]
     planner_error: str | None
     plan_review: dict[str, Any]
@@ -281,6 +285,10 @@ def _instrument_node(node_name: str, handler):
                 "prompt_guideline_query": payload.get("prompt_guideline_query", ""),
                 "prompt_guideline_results": _compact_knowledge_diagnostics(
                     payload.get("retrieved_prompt_guidelines", [])
+                ),
+                "prompt_tag_query": payload.get("prompt_tag_query", ""),
+                "prompt_tag_results": _compact_knowledge_diagnostics(
+                    payload.get("retrieved_prompt_tags", [])
                 ),
             }
         elif node_name == "plan_task":
@@ -785,6 +793,30 @@ def _fallback_positive_prompt(
             f"Complete the requested edit using the reference image and {preservation}."
         )
     return request_text
+
+
+def _compile_text_to_image_plan(
+    plan: AgentPlan,
+    retrieved_prompt_tags: list[dict[str, Any]],
+) -> AgentPlan:
+    """Keep content and quality tags separate while rendering ComfyUI prompt text."""
+
+    if plan.intent not in {"text_to_image", "image_prompt"}:
+        return plan
+    content_prompt = plan.content_prompt.strip() or plan.prompt.strip()
+    prompt, quality_tags = compile_positive_prompt(
+        content_prompt,
+        plan.quality_tags,
+        workflow=plan.workflow,
+        retrieved_prompt_tags=retrieved_prompt_tags,
+    )
+    return plan.model_copy(
+        update={
+            "content_prompt": content_prompt,
+            "quality_tags": quality_tags,
+            "prompt": prompt,
+        }
+    )
 
 
 def _visual_request_text(message: str) -> str:
@@ -1447,6 +1479,7 @@ def _revise_plan_from_analysis(
     plan: AgentPlan,
     reviews: list[dict[str, Any]],
     request: AgentRequest,
+    retrieved_prompt_tags: list[dict[str, Any]] | None = None,
 ) -> AgentPlan:
     corrections: list[str] = []
     negative_additions: list[str] = []
@@ -1523,14 +1556,37 @@ def _revise_plan_from_analysis(
         )
 
     prompt = plan.prompt
-    if corrections:
-        prompt = f"{prompt.rstrip()}\n\nVisual review corrections: " + " ".join(corrections)
+    content_prompt = plan.content_prompt
+    if plan.intent in {"text_to_image", "image_prompt"}:
+        content_prompt = content_prompt.strip() or prompt
+        if corrections:
+            content_prompt = (
+                f"{content_prompt.rstrip()}\n\nVisual review corrections: "
+                + " ".join(corrections)
+            )
+        prompt, quality_tags = compile_positive_prompt(
+            content_prompt,
+            plan.quality_tags,
+            workflow=plan.workflow,
+            retrieved_prompt_tags=retrieved_prompt_tags,
+        )
+    else:
+        if corrections:
+            prompt = f"{prompt.rstrip()}\n\nVisual review corrections: " + " ".join(corrections)
+        quality_tags = plan.quality_tags
     negative_prompt = plan.negative_prompt
     existing_negative = negative_prompt.casefold()
     additions = [item for item in negative_additions if item.casefold() not in existing_negative]
     if additions:
         negative_prompt = ", ".join(part for part in (negative_prompt.strip(), *additions) if part)
-    return plan.model_copy(update={"prompt": prompt, "negative_prompt": negative_prompt})
+    return plan.model_copy(
+        update={
+            "prompt": prompt,
+            "content_prompt": content_prompt,
+            "quality_tags": quality_tags,
+            "negative_prompt": negative_prompt,
+        }
+    )
 
 
 async def classify_intent(
@@ -1640,6 +1696,8 @@ async def classify_intent(
         "retrieved_knowledge": [],
         "prompt_guideline_query": "",
         "retrieved_prompt_guidelines": [],
+        "prompt_tag_query": "",
+        "retrieved_prompt_tags": [],
         "plan": {},
         "planner_error": None,
         "plan_review": {},
@@ -1691,6 +1749,8 @@ def build_graph(
                 "retrieved_knowledge": [],
                 "prompt_guideline_query": "",
                 "retrieved_prompt_guidelines": [],
+                "prompt_tag_query": "",
+                "retrieved_prompt_tags": [],
             }
         request = _request_from_state(state)
         revision_context = state.get("revision_context") or {}
@@ -1904,6 +1964,29 @@ def build_graph(
                     exc,
                 )
         prompt_guideline_payload = serialize_unique_knowledge(prompt_guideline_results)
+        prompt_tag_results = []
+        if knowledge_retriever is not None:
+            try:
+                prompt_tag_results = await knowledge_retriever.search_prompt_tags(
+                    state["intent"],
+                    request.workflow,
+                    limit=min(max(knowledge_limit, 1), 8),
+                )
+            except Exception as exc:  # noqa: BLE001 - model-specific prompt context is optional
+                diagnostics = _append_diagnostic_warning(
+                    diagnostics,
+                    component="knowledge",
+                    operation="prompt_tag_search",
+                    code="prompt_tag_search_failed",
+                    error=exc,
+                )
+                logger.warning(
+                    "Prompt tag retrieval degraded request_id=%s session_id=%s: %s",
+                    state.get("request_id"),
+                    state.get("session_id"),
+                    exc,
+                )
+        prompt_tag_payload = serialize_unique_knowledge(prompt_tag_results)
         return {
             "semantic_memories": semantic_payload,
             "episodic_memories": episodic_payload,
@@ -1917,6 +2000,8 @@ def build_graph(
                 PROMPT_GUIDELINE_QUERY if knowledge_retriever is not None else ""
             ),
             "retrieved_prompt_guidelines": prompt_guideline_payload,
+            "prompt_tag_query": PROMPT_TAG_QUERY if knowledge_retriever is not None else "",
+            "retrieved_prompt_tags": prompt_tag_payload,
             "diagnostics": diagnostics,
         }
 
@@ -1999,6 +2084,7 @@ def build_graph(
                     explicit_memory_write=state.get("explicit_memory_write", False),
                     knowledge=state.get("retrieved_knowledge", []),
                     prompt_guidelines=state.get("retrieved_prompt_guidelines", []),
+                    prompt_tags=state.get("retrieved_prompt_tags", []),
                     reference_image_analysis=state.get("reference_image_analysis", {}),
                     # Independent image tasks do not receive old task prompts.
                     # Explicit revisions and non-image conversation keep their
@@ -2015,6 +2101,10 @@ def build_graph(
                     plan = plan.model_copy(
                         update={
                             "prompt": previous_prompt,
+                            "content_prompt": previous_plan.get("content_prompt")
+                            or previous_prompt,
+                            "quality_tags": previous_plan.get("quality_tags")
+                            or plan.quality_tags,
                             "negative_prompt": previous_plan.get("negative_prompt")
                             or plan.negative_prompt,
                             "input_images": request.input_images,
@@ -2027,23 +2117,29 @@ def build_graph(
                 ):
                     plan = plan.model_copy(
                         update={
-                            "prompt": _fallback_positive_prompt(
+                            "content_prompt": _fallback_positive_prompt(
                                 request.message,
                                 state["intent"],
                                 request.input_images,
                                 previous_prompt,
-                            )
+                            ),
                         }
                     )
 
                 if state.get("apply_saved_preferences", True) and state["intent"] != "image_edit":
+                    preference_prompt = (
+                        plan.content_prompt or plan.prompt
+                        if state["intent"] in {"text_to_image", "image_prompt"}
+                        else plan.prompt
+                    )
+                    preference_prompt = _inject_saved_preferences(
+                        preference_prompt,
+                        state.get("semantic_memories", []),
+                    )
                     plan = plan.model_copy(
-                        update={
-                            "prompt": _inject_saved_preferences(
-                                plan.prompt,
-                                state.get("semantic_memories", []),
-                            )
-                        }
+                        update={"content_prompt": preference_prompt, "prompt": preference_prompt}
+                        if state["intent"] in {"text_to_image", "image_prompt"}
+                        else {"prompt": preference_prompt}
                     )
 
                 if state.get("explicit_memory_write") and state["intent"] != "memory_search":
@@ -2083,6 +2179,10 @@ def build_graph(
                         }
                     )
                 plan = _preserve_explicit_negative_constraints(plan, request)
+                plan = _compile_text_to_image_plan(
+                    plan,
+                    state.get("retrieved_prompt_tags", []),
+                )
                 return {
                     "plan": {
                         **plan.model_dump(),
@@ -2144,6 +2244,9 @@ def build_graph(
             intent_classifier=state.get("intent_classifier", "unknown"),
             workflow=request.workflow or "",
             prompt=prompt,
+            content_prompt=(
+                prompt if state["intent"] in {"text_to_image", "image_prompt"} else ""
+            ),
             negative_prompt=(
                 previous_plan.get("negative_prompt", "").strip()
                 or _fallback_negative_prompt(
@@ -2158,15 +2261,25 @@ def build_graph(
             response=fallback_response,
         )
         if state.get("apply_saved_preferences", True) and state["intent"] != "image_edit":
+            preference_prompt = (
+                fallback.content_prompt
+                if state["intent"] in {"text_to_image", "image_prompt"}
+                else fallback.prompt
+            )
+            preference_prompt = _inject_saved_preferences(
+                preference_prompt,
+                state.get("semantic_memories", []),
+            )
             fallback = fallback.model_copy(
-                update={
-                    "prompt": _inject_saved_preferences(
-                        fallback.prompt,
-                        state.get("semantic_memories", []),
-                    )
-                }
+                update={"content_prompt": preference_prompt, "prompt": preference_prompt}
+                if state["intent"] in {"text_to_image", "image_prompt"}
+                else {"prompt": preference_prompt}
             )
         fallback = _preserve_explicit_negative_constraints(fallback, request)
+        fallback = _compile_text_to_image_plan(
+            fallback,
+            state.get("retrieved_prompt_tags", []),
+        )
         return {
             "plan": {
                 **fallback.model_dump(),
@@ -2673,7 +2786,12 @@ def build_graph(
         plan = AgentPlan.model_validate(plan_data)
         request = _request_from_state(state)
         reasons, reviews = _reflection_findings(state.get("image_analysis", {}), request)
-        revised = _revise_plan_from_analysis(plan, reviews, request)
+        revised = _revise_plan_from_analysis(
+            plan,
+            reviews,
+            request,
+            state.get("retrieved_prompt_tags", []),
+        )
         reviewed, report = review_agent_plan(
             revised,
             request,
