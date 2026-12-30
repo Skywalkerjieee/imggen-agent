@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+  <defs>
+    <linearGradient id="wall" x2=".8" y2=".3"><stop stop-color="#adae84"/><stop offset="1" stop-color="#f8e5bd"/></linearGradient>
+    <linearGradient id="clay"><stop stop-color="#bca589"/><stop offset=".48" stop-color="#f2e3cc"/><stop offset="1" stop-color="#fffae8"/></linearGradient>
+    <filter id="grain"><feTurbulence baseFrequency=".6" numOctaves="3"/></filter>
+    <path id="leaf" d="M0 0Q-44-65 29-113Q47-36 0 0"/>
+  </defs>
+  <path fill="url(#wall)" d="M0 0h600v600H0z"/>
+  <path fill="#d39e6a" d="M0 412H600V600H0z"/>
+  <path fill="#f5cca0" d="M375 412h225v188H0v-21z"/>
+  <ellipse fill="#836042" opacity=".6" cx="194" cy="461" rx="158" ry="24"/>
+  <g fill="none" stroke="#4f6046" stroke-width="4"><path d="M288 297Q324 124 459 28M300 275Q247 163 99 98"/></g>
+  <g fill="#445d42">
+    <use href="#leaf" transform="translate(195 156) rotate(-79)"/><use href="#leaf" transform="translate(235 189) rotate(-12)"/>
+    <use href="#leaf" transform="translate(404 74) rotate(68)"/><use href="#leaf" transform="translate(388 91) rotate(-18)"/>
+    <use href="#leaf" transform="translate(332 173) rotate(69)"/><use href="#leaf" transform="translate(350 142) rotate(-10) scale(.7)"/>
+  </g>
+  <path fill="url(#clay)" d="M256 245h88v50C462 345 404 478 300 478S138 345 256 295Z"/>
+  <path fill="none" stroke="#a15938" stroke-width="9" d="M200 373Q300 399 400 373m-200 24q100 26 200 0"/>
+  <path filter="url(#grain)" opacity=".21" d="M0 0h600v600H0z"/>
+</svg>
