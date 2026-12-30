@@ -1,3 +1,4 @@
+import { displayTime } from '../../shared/displayTime'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, CircleAlert, Download, Images, LoaderCircle, Plus, SlidersHorizontal, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { createPortal } from 'react-dom'
@@ -268,7 +269,7 @@ export function AssetLibrary({
                       {canPreview && <img src={asset.downloadPath} alt={asset.name} onError={(event) => { event.currentTarget.style.display = 'none' }} />}
                     </span>
                   </button>
-                  <div className="asset-card-copy"><strong title={asset.name}>{asset.name}</strong><small>{asset.size || '图片'} · {asset.updatedAt || '刚刚'}</small></div>
+                  <div className="asset-card-copy"><strong title={asset.name}>{asset.name}</strong><small>{asset.size || '图片'} · {displayTime(asset.updatedAt) || '刚刚'}</small></div>
                   <div className="asset-card-actions">
                     <button className="download-icon-button" type="button" aria-label={`下载 ${asset.name}`} title={`下载 ${asset.name}`} onClick={() => void onDownloadAsset(asset.id).catch((downloadError: unknown) => setError(downloadError instanceof Error ? downloadError.message : '下载失败。'))}><Download size={14} aria-hidden="true" /></button>
                     <button className="download-icon-button danger-action" type="button" aria-label={`删除 ${asset.name}`} title={`删除 ${asset.name}`} onClick={() => {

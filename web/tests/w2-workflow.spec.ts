@@ -21,6 +21,7 @@ test('creates a plan, confirms the task, tracks progress, and downloads the mock
 
   const plan = page.getByTestId('task-plan')
   await expect(plan).toBeVisible()
+  await expect(page.locator('.session-state')).toHaveText('待确认')
   await expect(plan).toContainText('计划待确认')
   await expect(plan).toContainText('读取当前会话与长期记忆')
   await expect(plan).toContainText('生成一张自然光下的春日陶瓷杯主视觉')
@@ -45,6 +46,7 @@ test('creates a plan, confirms the task, tracks progress, and downloads the mock
   const result = page.getByTestId('task-result')
   await expect(result).toBeVisible({ timeout: 8000 })
   await expect(result).toContainText('任务已完成')
+  await expect(page.locator('.session-state')).toHaveText('已完成')
   await expect(result).toContainText('imggen-result-mock.svg')
   const preview = result.getByRole('img', { name: 'imggen-result-mock.svg' })
   await expect(preview).toBeVisible()
@@ -52,6 +54,11 @@ test('creates a plan, confirms the task, tracks progress, and downloads the mock
   expect(assetRequests).toEqual([])
   await expect(page.getByTestId('task-activity')).toContainText('图像生成已开始')
   await expect(page.getByTestId('task-activity')).toContainText('最终回复已生成')
+  const trace = page.getByTestId('task-activity')
+  await expect(trace.locator('ol')).toBeHidden()
+  await trace.locator('summary').click()
+  await expect(trace.locator('ol')).toBeVisible()
+  await trace.locator('summary').click()
   await expect(generationProgress).toHaveCount(0)
 
   await openOutputPanelIfCollapsed(page)

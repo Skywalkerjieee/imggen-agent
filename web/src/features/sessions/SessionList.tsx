@@ -1,13 +1,10 @@
+import { sessionLabels } from '../../shared/sessionLabels'
+import { displayTime } from '../../shared/displayTime'
 import { useState } from 'react'
 import { Archive, CheckCircle2, Clock3, CircleAlert, Pencil } from 'lucide-react'
 import type { WorkSession } from '../../shared/api'
 import { EmptyState } from '../../shared/EmptyState'
 
-function statusLabel(status: WorkSession['status']) {
-  if (status === 'completed') return '已完成'
-  if (status === 'running') return '生成中'
-  return '排队中'
-}
 export function SessionList({
   sessions,
   onUpdateSession,
@@ -54,9 +51,9 @@ export function SessionList({
             <span className={`session-icon ${session.status}`}>
               {session.status === 'completed' ? <CheckCircle2 size={18} aria-hidden="true" /> : <Clock3 size={18} aria-hidden="true" />}
             </span>
-            <div className="record-main"><strong>{session.title}</strong><small>{session.imageCount} 张图片 · {session.id}</small></div>
-            <span className={`status-label ${session.status}`}>{statusLabel(session.status)}</span>
-            <time>{session.updatedAt}</time>
+            <div className="record-main"><strong>{session.title}</strong><small>{session.imageCount ? `${session.imageCount} 张图片` : '创作会话'}</small></div>
+            <span className={`status-label ${session.status}`}>{sessionLabels[session.status]}</span>
+            <time>{displayTime(session.updatedAt)}</time>
             <button className="download-icon-button" type="button" aria-label={`重命名会话 ${session.title}`} title="重命名会话" onClick={() => void renameSession(session)}><Pencil size={15} aria-hidden="true" /></button>
             <button className="download-icon-button" type="button" aria-label={`${session.archived ? '恢复' : '归档'}会话 ${session.title}`} title={session.archived ? '恢复会话' : '归档会话'} onClick={() => void archiveSession(session)}><Archive size={15} aria-hidden="true" /></button>
           </div>

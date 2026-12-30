@@ -1,0 +1,46 @@
+.login-page {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  align-items: center;
+  padding: 18px;
+  background: #f8faf7;
+  color: #152e2a;
+}
+.login-art {
+  display: flex;
+  align-items: end;
+  align-self: stretch;
+  border-radius: 22px;
+  background: #245f60 url('../../assets/dawn.svg') center / cover;
+  color: #f6efdb;
+  padding: clamp(24px, 4vw, 72px);
+}
+.login-art p { margin: 0; font-size: 13px; letter-spacing: .12em; }
+.login-panel { box-sizing: border-box; width: min(100%, 426px); justify-self: center; padding: 38px 26px; }
+.login-brand { display: flex; gap: 12px; align-items: center; margin-bottom: clamp(44px, 9vh, 98px); }
+.login-brand .brand-mark { width: 40px; height: 40px; border-radius: 12px; background: #176e59; }
+.login-brand .brand-name { font-size: 20px; letter-spacing: -.04em; }
+.login-copy h1 { margin: 0; font-size: clamp(30px, 3vw, 44px); letter-spacing: -.04em; }
+.login-copy p { font-size: 15px; color: #536861; margin: 14px 0 36px; line-height: 1.75; }
+.login-action, .login-switch-account {
+  display: flex; justify-content: center; align-items: center; gap: 10px;
+  width: 100%; height: 52px; border: 1px solid #d2dfd8; border-radius: 12px;
+  font-family: inherit; font-size: 15px; font-weight: 600;
+  background: white; color: #24392e; cursor: pointer;
+}
+.login-action { flex-direction: row-reverse; background: #176e59; color: white; border: none; }
+.login-action:hover { background: #105846; }
+.login-switch-account { margin-top: 12px; }
+.login-switch-account:hover { background: #edf4ef; }
+.login-panel button:disabled { cursor: wait; opacity: .65; }
+.login-error { display: flex; gap: 8px; margin-bottom: 16px; color: #992f2b; overflow-wrap: anywhere; }
+.login-note { color: #687d73; font-size: 13px; margin: 24px 0 0; text-align: center; }
+@media (max-width: 760px) {
+  .login-page { grid-template-columns: 1fr; grid-template-rows: clamp(156px, 32dvh, 340px) auto; padding: 12px; }
+  .login-art { background-position: center 62%; border-radius: 16px; }
+  .login-art p { display: none; }
+  .login-panel { padding: 28px 16px; }
+  .login-brand { margin-bottom: 28px; }
+  .login-copy p { margin: 8px 0 24px; }
+}
