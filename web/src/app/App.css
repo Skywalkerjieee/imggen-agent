@@ -908,6 +908,8 @@
   font-size: 11px;
 }
 
+.is-workspace .memory-row { background: var(--work-surface); }
+
 .memory-row .record-main small {
   white-space: normal;
 }
@@ -1935,8 +1937,13 @@
 .app-shell[data-theme='dark']:not(.is-workspace) .account-avatar { border-color: #52645a; background: #2b3a30; color: #b6e1c1; }
 .app-shell[data-theme='dark']:not(.is-workspace) .settings-section { border-color: var(--line); }
 
-/* The routed workspace is the active app shell, so its dark mode must also set
-   the legacy page tokens used by settings and record-list components. */
+/* 工作台中的设置和记忆页面仍使用通用文字色变量。 */
+.app-shell.is-workspace[data-theme='light'] .memory-record-main,
+.app-shell.is-workspace[data-theme='light'] .settings-heading {
+  --ink: #202a24;
+  --muted: #718078;
+}
+
 .app-shell.is-workspace[data-theme='dark'] {
   --ink: #e8ece9;
   --text: #b6c0b9;

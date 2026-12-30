@@ -297,7 +297,7 @@ function TaskActivityTrace({ task }: { task: Task }) {
         {entries.map((entry, index) => {
           const live = entry.phase === 'started' && index === latestIndex
           return (
-            <li className={live ? 'is-live' : 'is-complete'} key={`${entry.stage}-${entry.phase}-${entry.occurredAt}-${index}`}>
+            <li data-stage={entry.stage} data-phase={entry.phase} className={live ? 'is-live' : 'is-complete'} key={`${entry.stage}-${entry.phase}-${entry.occurredAt}-${index}`}>
               <span className="task-activity-dot" aria-hidden="true" />
               <div className="task-activity-copy"><span>{entry.message}</span>
                 {entry.details?.map((detail, detailIndex) => <p className="task-activity-detail" key={`${detailIndex}-${detail.slice(0, 24)}`}>{detail}</p>)}
