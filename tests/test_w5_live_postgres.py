@@ -9,7 +9,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import HTTPException, Response
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
 from app.api.product_routes import (
@@ -19,9 +22,11 @@ from app.api.product_routes import (
     confirm_task,
     list_sessions,
 )
+from app.config import Settings
 from app.db.models import Asset, ConversationSession, OutboxEvent, Task, User, Workspace
-from app.db.repositories import WorkspaceRepository, transaction
+from app.db.repositories import TaskRepository, WorkspaceRepository, transaction
 from app.db.session import create_database_engine, create_session_factory
+from app.main import create_app
 from app.security.principal import RequestPrincipal
 from app.task_queue import dispatch_outbox_batch
 from app.worker import _claim, _reconcile_execution
@@ -138,13 +143,18 @@ def test_duplicate_confirm_and_cancel_race_create_one_resume_command() -> None:
             )
         assert len(commands) == 1
         with ThreadPoolExecutor(max_workers=2) as pool:
-            outcomes = list(
-                pool.map(
-                    lambda action: action(),
-                    [approve, lambda: cancel_task(task_id, request, principal)],
-                )
-            )
-        assert all("task" in outcome for outcome in outcomes)
+            repeat = pool.submit(approve)
+            cancellation = pool.submit(cancel_task, task_id, request, principal)
+            assert cancellation.result()["task"]["id"] == str(task_id)
+            try:
+                assert repeat.result()["task"]["id"] == str(task_id)
+            except HTTPException as exc:
+                # 取消先拿到行锁时，重复确认必须被明确拒绝。
+                assert exc.status_code == 409
+                assert exc.detail == "Task cancellation has already been requested"
+        with pytest.raises(HTTPException) as conflict:
+            approve()
+        assert conflict.value.status_code == 409
         with factory() as db:
             task = db.get(Task, task_id)
             count = db.scalar(
@@ -320,7 +330,8 @@ def test_cancel_during_execution_reconciles_comfyui_history_without_resubmitting
         def output_images(self, _history):
             return ["asset://w5-recovered-result"]
 
-        async def persist_output_images(self, image_urls, _user_id):
+        async def persist_output_images(self, image_urls, owner, task):
+            assert (owner, task) == (str(user_id), str(task_id))
             return image_urls
 
         async def submit(self, *_args, **_kwargs):
@@ -517,6 +528,62 @@ def test_postgres_checkpoint_survives_reopen_and_resumes_approval() -> None:
 
 
 @POSTGRES_REQUIRED
+def test_session_and_event_replay_are_scoped_to_the_signed_in_user(tmp_path) -> None:
+    """两位用户分别恢复终态任务，事件游标只能用于所属任务。"""
+    engine, factory = _factory()
+    users = {}
+    try:
+        for _ in range(2):
+            owner, session, task, _, _ = _seed(factory, status="succeeded")
+            key = uuid4().hex
+            users[key] = (owner, session, task)
+        events = {}
+        for owner, _, task in users.values():
+            # 分开提交，事件按数据库时间排序，不依赖随机 UUID 的大小。
+            for status in ("running", "succeeded"):
+                with transaction(factory) as db:
+                    event = TaskRepository(db).add_event(
+                        owner, task, event_type=status, to_status=status
+                    )
+                    events[task, status] = str(event.id)
+
+        app = create_app(Settings(
+            _env_file=None,
+            auth_mode="api_key",
+            api_key_users={key: str(row[0]) for key, row in users.items()},
+            checkpoint_backend="memory",
+            memory_backend="in_memory",
+            p0_database_url=os.environ["P0_DATABASE_URL"],
+            asset_root_dir=tmp_path,
+        ))
+        with TestClient(app) as client:
+            for key, (_, session, task) in users.items():
+                _, other_session, other = next(row for row in users.values() if row[2] != task)
+                headers = {"Authorization": f"Bearer {key}"}
+                own = client.get(f"/api/sessions/{session}", headers=headers)
+                assert own.status_code == 200
+                assert own.json()["id"] == str(session)
+                for path in (f"sessions/{other_session}", f"tasks/{other}", f"tasks/{other}/events"):
+                    assert client.get(f"/api/{path}", headers=headers).status_code == 404
+                path = f"/api/tasks/{task}/events"
+                stream = client.get(path, headers=headers)
+                assert stream.headers["content-type"].startswith("text/event-stream")
+                first, last = (events[task, state] for state in ("running", "succeeded"))
+                assert [line for line in stream.text.splitlines() if line.startswith("id:")] == [
+                    f"id: {first}", f"id: {last}"
+                ]
+                replay = client.get(path, headers={**headers, "Last-Event-ID": first})
+                assert replay.status_code == 200
+                assert first not in replay.text and replay.text.count(f"id: {last}") == 1
+                foreign = {**headers, "Last-Event-ID": events[other, "running"]}
+                assert client.get(path, headers=foreign).status_code == 404
+    finally:
+        for owner, _, _ in users.values():
+            _cleanup_user(factory, owner)
+        engine.dispose()
+
+
+@POSTGRES_REQUIRED
 def test_w5_migration_columns_are_present_after_alembic_upgrade() -> None:
     from sqlalchemy import inspect
 
@@ -530,7 +597,7 @@ def test_w5_migration_columns_are_present_after_alembic_upgrade() -> None:
             assert {"worker_status", "worker_started_at", "worker_finished_at"} <= outbox_columns
             assert (
                 connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-                == "6c3b9f2d8a41"
+                == ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
             )
     finally:
         engine.dispose()
