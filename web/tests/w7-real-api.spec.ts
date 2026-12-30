@@ -3,6 +3,9 @@ import { expect, test } from '@playwright/test'
 const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=', 'base64')
 
 async function stubAuthenticatedSession(page: import('@playwright/test').Page) {
+  await page.route('**/api/settings/llm', (route) => route.fulfill({
+    json: { profiles: [], default_llm_enabled: true },
+  }))
   await page.route('**/auth/session', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -18,6 +21,71 @@ async function stubAuthenticatedSession(page: import('@playwright/test').Page) {
     body: JSON.stringify([{ id: 'workspace-default', name: '默认工作区', is_default: true, created_at: '2026-12-03T09:00:00Z', updated_at: '2026-12-03T09:00:00Z' }]),
   }))
 }
+
+test('switching accounts replaces private sessions, images and memories', async ({ page }) => {
+  await stubAuthenticatedSession(page)
+  let owner = 'Alice'
+  const timestamp = '2026-12-03T09:00:00Z'
+  await page.route('**/auth/session', (route) => route.fulfill({
+    json: {
+      authenticated: Boolean(owner),
+      user: owner ? { id: owner, display_name: owner, roles: ['user'] } : null,
+      csrf_token: owner ? `csrf-${owner}` : null,
+    },
+  }))
+  await page.route('**/auth/logout', (route) => {
+    owner = ''
+    return route.fulfill({ status: 204 })
+  })
+  await page.route('**/auth/login?**', (route) => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get('switch_account')).toBe('true')
+    owner = 'Bob'
+    return route.fulfill({ status: 302, headers: { location: params.get('next')! } })
+  })
+  await page.route('**/api/sessions?*', (route) => route.fulfill({
+    json: [{ id: owner, title: `${owner}-session`, workspace_id: 'workspace-default', status: 'active', updated_at: timestamp }],
+  }))
+  await page.route('**/api/sessions/*', (route) => {
+    expect(new URL(route.request().url()).pathname).toBe(`/api/sessions/${owner}`)
+    return route.fulfill({ json: {
+      id: owner, title: `${owner}-session`, status: 'active', updated_at: timestamp,
+      messages: [{ id: owner, role: 'user', content: `${owner}-history`, created_at: timestamp }],
+      tasks: [],
+    } })
+  })
+  await page.route('**/api/assets?*', (route) => route.fulfill({
+    json: { assets: [{ id: owner, filename: `${owner}.png`, kind: 'input', content_type: 'image/png', size_bytes: pngBytes.length, created_at: timestamp }], next_cursor: null },
+  }))
+  await page.route('**/api/assets/*', (route) => route.fulfill({ contentType: 'image/png', body: pngBytes }))
+  await page.route('**/api/memories?*', (route) => route.fulfill({
+    json: { memories: [{ id: owner, kind: 'preference', text: `${owner}-preference`, updated_at: timestamp }], next_cursor: null },
+  }))
+
+  const sidebar = page.locator('.conversation-sidebar')
+  async function checkRecords(current: string, other: string) {
+    await expect(sidebar.locator('.account-copy strong')).toHaveText(current)
+    await expect(sidebar).toContainText(`${current}-session`)
+    await expect(sidebar).not.toContainText(`${other}-session`)
+    await expect(page.locator('.conversation-scroll')).toContainText(`${current}-history`)
+    await expect(page.locator('.conversation-scroll')).not.toContainText(`${other}-history`)
+    await page.goto('/memory?api=real&auth=oidc')
+    await expect(page.getByTestId('memory-list')).toContainText(`${current}-preference`)
+    await expect(page.getByTestId('memory-list')).not.toContainText(`${other}-preference`)
+    await page.goto('/assets?api=real&auth=oidc')
+    await expect(page.getByTestId('asset-list')).toContainText(`${current}.png`)
+    await expect(page.getByTestId('asset-list')).not.toContainText(`${other}.png`)
+  }
+
+  await page.goto('/?api=real&auth=oidc')
+  await checkRecords('Alice', 'Bob')
+  if (!await sidebar.evaluate((element) => element.classList.contains('is-open'))) {
+    await page.locator('.workspace-topbar .panel-toggle').first().click()
+  }
+  await sidebar.getByRole('button', { name: '退出登录' }).click()
+  await page.getByTestId('oidc-switch-account-button').click()
+  await checkRecords('Bob', 'Alice')
+})
 
 test('real API tests an LLM profile with the authenticated session CSRF token', async ({ page }) => {
   let profileTestCsrf: string | undefined
@@ -264,7 +332,7 @@ test('real API creates a session, uploads a reference, streams a task and downlo
   await expect(sentMessage.getByRole('img', { name: 'reference.png', exact: true })).toBeVisible()
   await expect(sentMessage.getByRole('img', { name: 'saved-reference.png', exact: true })).toBeVisible()
   await expect(sentMessage.locator('.message-attachments')).toBeVisible()
-  expect(await sentMessage.evaluate((element) => [...element.children].findIndex((child) => child.classList.contains('message-attachments')))
+  expect(await sentMessage.evaluate((element) => [...element.children].findIndex((child) => child.classList.contains('message-attachments'))))
     .toBeLessThan(await sentMessage.evaluate((element) => [...element.children].findIndex((child) => child.classList.contains('user-message-bubble'))))
   await sentMessage.getByRole('button', { name: '放大查看 reference.png' }).click()
   const attachmentLightbox = page.getByTestId('image-lightbox')
@@ -419,7 +487,7 @@ test('real API session history is restored and a stale session redirects to OIDC
   await expect(page.locator('.conversation-scroll')).toContainText('历史内容已恢复')
 
   await page.unrouteAll()
-  await page.route('**/auth/session', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: true, user: { id: 'usr-w7-alice', display_name: 'Alice', email: 'alice@example.test' }, csrf_token: 'csrf-w7-test' }) }))
+  await stubAuthenticatedSession(page)
   await page.route('**/api/sessions?*', async (route) => {
     sessionCalls += 1
     await route.fulfill({ status: sessionCalls === 1 ? 401 : 200, contentType: 'application/json', body: sessionCalls === 1 ? JSON.stringify({ error: { code: 'unauthorized', message: 'Session expired', request_id: 'req-w7' } }) : JSON.stringify({ assets: [], next_cursor: null }) })

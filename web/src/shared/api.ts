@@ -237,6 +237,8 @@ function wait<T>(value: T): Promise<T> {
   return new Promise((resolve) => window.setTimeout(() => resolve(value), 80))
 }
 
+const mockResultSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640"><rect width="960" height="640" fill="#f0f5f1"/><text x="480" y="300" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#286448">Mock result</text><text x="480" y="350" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#536159">Real image output is not connected</text></svg>'
+
 function createMockApi(mode: MockMode = 'normal'): ApiClient {
   let authenticated = mode !== 'anonymous' && mode !== 'login-error'
   let taskSequence = 1
@@ -583,7 +585,7 @@ function createMockApi(mode: MockMode = 'normal'): ApiClient {
           task.output = {
             assetId: `ast-result-${task.id}`,
             filename: 'imggen-result-mock.svg',
-            downloadPath: `/api/assets/ast-result-${task.id}`,
+            downloadPath: `data:image/svg+xml,${encodeURIComponent(mockResultSvg)}`,
           }
         }
       }
@@ -636,8 +638,7 @@ function createMockApi(mode: MockMode = 'normal'): ApiClient {
       await taskResponse(undefined)
       if (asset) return { blob: new Blob([], { type: asset.contentType ?? 'application/octet-stream' }), filename: asset.name }
       if (!task?.output) throw new ApiError('asset_not_found', 404, 'asset_not_found')
-      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640"><rect width="960" height="640" fill="#f0f5f1"/><text x="480" y="300" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#286448">Mock result</text><text x="480" y="350" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#536159">Real image output is not connected</text></svg>'
-      return { blob: new Blob([svg], { type: 'image/svg+xml' }), filename: task.output.filename }
+      return { blob: new Blob([mockResultSvg], { type: 'image/svg+xml' }), filename: task.output.filename }
     },
   }
   return api

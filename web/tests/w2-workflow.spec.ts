@@ -13,6 +13,10 @@ async function openOutputPanelIfCollapsed(page: import('@playwright/test').Page)
 test('creates a plan, confirms the task, tracks progress, and downloads the mock result', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('creative-composer')).toBeVisible()
+  const assetRequests: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.startsWith('/api/assets/')) assetRequests.push(request.url())
+  })
   await enterPrompt(page)
 
   const plan = page.getByTestId('task-plan')
@@ -23,7 +27,9 @@ test('creates a plan, confirms the task, tracks progress, and downloads the mock
   const activity = page.getByTestId('task-activity')
   await expect(activity).toContainText('意图识别：文生图')
   await expect(activity).toContainText('计划已生成')
-  await expect(activity).toContainText('计划检查：检查通过')
+  const review = activity.locator('li[data-stage="review_task"][data-phase="completed"] .task-activity-copy span')
+  await expect(review).toBeVisible()
+  await expect(review).toHaveText(/\S/)
   const confirmation = page.getByTestId('composer-confirmation')
   await expect(confirmation).toBeVisible()
   await expect(confirmation).toContainText('计划已生成')
@@ -40,6 +46,10 @@ test('creates a plan, confirms the task, tracks progress, and downloads the mock
   await expect(result).toBeVisible({ timeout: 8000 })
   await expect(result).toContainText('任务已完成')
   await expect(result).toContainText('imggen-result-mock.svg')
+  const preview = result.getByRole('img', { name: 'imggen-result-mock.svg' })
+  await expect(preview).toBeVisible()
+  await preview.evaluate((image: HTMLImageElement) => image.decode())
+  expect(assetRequests).toEqual([])
   await expect(page.getByTestId('task-activity')).toContainText('图像生成已开始')
   await expect(page.getByTestId('task-activity')).toContainText('最终回复已生成')
   await expect(generationProgress).toHaveCount(0)
@@ -149,11 +159,13 @@ test('Enter sends, Shift+Enter inserts a newline, accepted text clears, and the 
   await conversation.evaluate((element) => {
     const filler = document.createElement('div')
     filler.dataset.testScrollFiller = 'true'
-    filler.style.height = '1200px'
+    // 固定占位高度，避免移动端 flex 收缩后仍处在自动跟随区域。
+    filler.style.flex = '0 0 1200px'
     element.append(filler)
     element.scrollTop = 0
     element.dispatchEvent(new Event('scroll'))
   })
+  await expect(conversation).toHaveAttribute('data-follow-latest', 'false')
   await page.getByTestId('confirm-task').click()
   await expect(page.getByTestId('task-result')).toBeVisible({ timeout: 8000 })
   await expect.poll(() => conversation.evaluate((element) => element.scrollTop)).toBe(0)
@@ -189,6 +201,9 @@ test('HTTP API mode follows the task contract and sends the in-memory CSRF token
       user: { id: 'usr-alice', display_name: 'Alice', email: 'alice@example.test' },
       csrf_token: 'csrf-http-test',
     }),
+  }))
+  await page.route('**/api/settings/llm', (route) => route.fulfill({
+    json: { profiles: [], default_llm_enabled: true },
   }))
   await page.route('**/api/workspaces', (route) => route.fulfill({
     status: 200,
