@@ -1,3 +1,7 @@
+import dawn from '../assets/dawn.svg?raw'
+import ceramic from '../assets/ceramic.svg?raw'
+import palette from '../assets/palette.svg?raw'
+
 export type MockMode = 'normal' | 'empty' | 'error' | 'anonymous' | 'login-error' | 'task-error'
 
 export type UserSession = {
@@ -215,10 +219,19 @@ const workspaces: Workspace[] = [
   { id: 'ws-mock-default', name: '默认工作区', isDefault: true },
 ]
 
+function sampleAsset(id: string, name: string, kind: Asset['kind'], updatedAt: string, svg: string): Asset {
+  return {
+    id, name, kind, updatedAt,
+    size: formatBytes(new Blob([svg]).size),
+    contentType: 'image/svg+xml',
+    downloadPath: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+  }
+}
+
 const assets: Asset[] = [
-  { id: 'ast-208', name: 'spring-campaign.png', kind: 'image', updatedAt: '今天 10:44', size: '2.4 MB' },
-  { id: 'ast-201', name: 'ceramic-reference.jpg', kind: 'reference', updatedAt: '昨天 16:12', size: '1.8 MB' },
-  { id: 'ast-194', name: 'brand-palette.png', kind: 'image', updatedAt: '11 月 20 日', size: '860 KB' },
+  sampleAsset('ast-208', '微光山湖.svg', 'image', '今天 10:44', dawn),
+  sampleAsset('ast-201', '陶器与枝叶.svg', 'reference', '昨天 16:12', ceramic),
+  sampleAsset('ast-194', '几何色彩.svg', 'image', '11 月 20 日', palette),
 ]
 
 const memories: Memory[] = [
@@ -237,7 +250,6 @@ function wait<T>(value: T): Promise<T> {
   return new Promise((resolve) => window.setTimeout(() => resolve(value), 80))
 }
 
-const mockResultSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640"><rect width="960" height="640" fill="#f0f5f1"/><text x="480" y="300" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#286448">Mock result</text><text x="480" y="350" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#536159">Real image output is not connected</text></svg>'
 
 function createMockApi(mode: MockMode = 'normal'): ApiClient {
   let authenticated = mode !== 'anonymous' && mode !== 'login-error'
@@ -582,10 +594,11 @@ function createMockApi(mode: MockMode = 'normal'): ApiClient {
               { stage: 'respond', phase: 'completed', message: '最终回复已生成。', occurredAt: new Date().toISOString() },
             ]
           }
+          task.responseMessage = '任务已完成。演示模式展示固定样图，未调用生成模型。'
           task.output = {
             assetId: `ast-result-${task.id}`,
             filename: 'imggen-result-mock.svg',
-            downloadPath: `data:image/svg+xml,${encodeURIComponent(mockResultSvg)}`,
+            downloadPath: `data:image/svg+xml,${encodeURIComponent(dawn)}`,
           }
         }
       }
@@ -636,9 +649,13 @@ function createMockApi(mode: MockMode = 'normal'): ApiClient {
       const asset = mockAssets.find((item) => item.id === assetId)
       if (!task?.output && !asset) throw new ApiError('结果资产不存在。', 404, 'asset_not_found')
       await taskResponse(undefined)
-      if (asset) return { blob: new Blob([], { type: asset.contentType ?? 'application/octet-stream' }), filename: asset.name }
+      if (asset?.downloadPath) {
+        // 模拟素材来自内嵌样例或本次上传的 blob，下载与预览使用相同内容。
+        const file = await fetch(asset.downloadPath)
+        return { blob: await file.blob(), filename: asset.name }
+      }
       if (!task?.output) throw new ApiError('asset_not_found', 404, 'asset_not_found')
-      return { blob: new Blob([mockResultSvg], { type: 'image/svg+xml' }), filename: task.output.filename }
+      return { blob: new Blob([dawn], { type: 'image/svg+xml' }), filename: task.output.filename }
     },
   }
   return api

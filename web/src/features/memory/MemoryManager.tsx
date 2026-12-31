@@ -1,3 +1,4 @@
+import { displayTime } from '../../shared/displayTime'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BrainCircuit, CircleAlert, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import type { Memory } from '../../shared/api'
@@ -147,13 +148,13 @@ export function MemoryManager({
         <div className={`record-row memory-row${memory.enabled === false ? ' is-disabled' : ''}`} key={memory.id}>
           <span className="memory-icon"><BrainCircuit size={18} aria-hidden="true" /></span>
           <button className="memory-record-main" type="button" onClick={() => setSelectedMemory(memory)} aria-label={`查看记忆 ${memory.title}`}><strong>{memory.title}</strong><small>{memory.detail}</small><span className="memory-kind-label">语义偏好</span></button>
-          <time>{memory.updatedAt}</time>
+          <time>{displayTime(memory.updatedAt)}</time>
           <label className="memory-toggle" title={memory.enabled === false ? '启用记忆' : '禁用记忆'}><input type="checkbox" aria-label={`${memory.enabled === false ? '启用' : '禁用'}记忆 ${memory.title}`} checked={memory.enabled !== false} disabled={busy || busyId === memory.id} onChange={() => void toggleMemory(memory)} /><span /></label>
           <button className="download-icon-button" type="button" aria-label={`编辑记忆 ${memory.title}`} title="编辑记忆" disabled={busy || busyId === memory.id} onClick={() => { setEditor({ id: memory.id, title: memory.title, content: memory.detail }); setError(null) }}><Pencil size={15} aria-hidden="true" /></button>
           <button className="download-icon-button danger-action" type="button" aria-label={`删除记忆 ${memory.title}`} title="删除记忆" disabled={busy || busyId === memory.id} onClick={() => void removeMemory(memory)}><Trash2 size={15} aria-hidden="true" /></button>
         </div>
       ))}</div> : <EmptyState label={query.trim() ? '没有匹配的记忆' : '还没有保存的记忆'} />}
-      {selectedMemory && <div className="workspace-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedMemory(null) }}><section className="memory-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="memory-detail-title"><div className="memory-detail-header"><h2 id="memory-detail-title">{selectedMemory.title}</h2><button className="icon-button" type="button" aria-label="关闭详情" onClick={() => setSelectedMemory(null)}><X size={18} aria-hidden="true" /></button></div><p>{selectedMemory.detail}</p><small>更新于 {selectedMemory.updatedAt}</small></section></div>}
+      {selectedMemory && <div className="workspace-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedMemory(null) }}><section className="memory-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="memory-detail-title"><div className="memory-detail-header"><h2 id="memory-detail-title">{selectedMemory.title}</h2><button className="icon-button" type="button" aria-label="关闭详情" onClick={() => setSelectedMemory(null)}><X size={18} aria-hidden="true" /></button></div><p>{selectedMemory.detail}</p><small>更新于 {displayTime(selectedMemory.updatedAt)}</small></section></div>}
     </div>
   )
 }

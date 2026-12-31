@@ -119,6 +119,8 @@ test('desktop workspace uses project conversations and draggable sidebars on eve
   await page.goto('/memory')
   await expect(page.locator('.conversation-sidebar')).toBeVisible()
   await expect(page.locator('.workspace-resize-handle-left')).toBeAttached()
+  await expect(page.locator('.asset-sidebar')).not.toHaveClass(/is-open/)
+  await page.getByRole('button', { name: '展开结果栏' }).click()
   await expect(page.locator('.asset-sidebar')).toBeVisible()
   await expect(page.locator('.workspace-resize-handle-right')).toBeAttached()
 })

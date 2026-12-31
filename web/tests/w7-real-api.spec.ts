@@ -242,7 +242,8 @@ test('real API creates a session, uploads a reference, streams a task and downlo
 
   await page.goto('/?api=real&auth=oidc')
   await expect(page.getByTestId('creative-composer')).toBeVisible()
-  await expect(page.locator('.account-copy small')).toHaveText('真实 API / BFF')
+  await expect(page.locator('.account-copy small')).toHaveText('创作账号')
+  await expect(page.locator('.workspace-environment')).toContainText('创作模式')
   await page.getByTestId('add-reference').click()
   await expect(page.getByTestId('reference-picker')).toBeVisible()
   await page.getByTestId('reference-upload-input').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: pngBytes })
@@ -633,6 +634,8 @@ test('long-term memory requests and displays semantic preferences only', async (
   await page.goto('/memory?api=real&auth=oidc')
   await expect(page.getByTestId('memory-list')).toContainText('共 1 条')
   await expect(page.locator('.memory-row')).toHaveCount(1)
+  await expect(page.locator('.memory-row time')).not.toContainText('T09:')
+  await expect(page.locator('.memory-row time')).toHaveText(/12\/0[12] \d{2}:\d{2}/)
   const memorySummary = (await page.locator('.memory-record-main small').innerText()).trim()
   await page.locator('.memory-record-main').click()
   await expect(page.getByRole('dialog')).toContainText(memorySummary)
