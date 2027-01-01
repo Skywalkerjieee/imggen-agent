@@ -116,6 +116,16 @@ class PostgresMemoryStore:
         *,
         user_id: str,
     ) -> list[MemoryItem]:
+        return await self.search_with_report(
+            query, limit=limit, memory_types=memory_types, session_id=session_id,
+            kind=kind, user_id=user_id, report={},
+        )
+
+    async def search_with_report(
+        self, query: str, *, limit: int, memory_types: list[MemoryType] | None,
+        user_id: str, report: dict, session_id: str | None = None, kind: str | None = None,
+    ) -> list[MemoryItem]:
+        """查询当前用户的记忆，诊断只写入本次调用的字典，避免并发请求串用。"""
         try:
             projected = await self.projection.search(
                 query,
@@ -125,7 +135,10 @@ class PostgresMemoryStore:
                 kind=kind,
                 user_id=user_id,
             )
+            report["projected"] = len(projected)
         except Exception as exc:  # noqa: BLE001
+            # Outages lose similarity ranking; distinguish them from zero matches.
+            report["status"] = "degraded"
             logger.warning("Memory projection search unavailable error=%s", type(exc).__name__)
             projected = []
         result = []
@@ -152,6 +165,7 @@ class PostgresMemoryStore:
             return result[:limit]
 
         # Keep retrieval available during projection outages using authoritative text.
+        report["text_fallback"] = True
         type_names = None
         if memory_types is not None:
             type_names = [

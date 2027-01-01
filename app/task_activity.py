@@ -208,7 +208,32 @@ def activity_details(
         if names:
             details.append(f"{label}：{'、'.join(names[:8])}")
 
-    if stage == "plan_task":
+    if stage == "retrieve_context" and (report := output.get("preference_report")):
+        # 区分检索、条件匹配与进入规划的数量，不暴露记忆正文或跨用户标识。
+        status = report["status"]
+        if status == "skipped":
+            details.append("本轮已跳过长期偏好")
+        elif status == "failed":
+            details.append("长期偏好检索失败，本轮继续规划")
+        else:
+            if status == "degraded":
+                details.append("偏好索引不可用，已降级为文本检索")
+            elif "projected" in report:
+                suffix = "，已转文本检索" if report.get("text_fallback") else ""
+                details.append(f"偏好索引返回 {report['projected']} 条{suffix}")
+            details.append(
+                f"长期偏好候选 {report['candidates']} 条，进入规划 {report['retained']} 条"
+            )
+            for key, label in (("filtered", "无效或混合记录"), ("duplicates", "重复"),
+                               ("unmatched", "条件不匹配或已覆盖"), ("limited", "超出上限")):
+                if report[key]:
+                    details.append(f"{label}：{report[key]} 条")
+        if report.get("workflow_style"):
+            details.append("已匹配工作流的默认画风偏好")
+        if report.get("workflow"):
+            label = "本轮指定" if report["source"] == "explicit" else "长期偏好"
+            add_text(f"工作流来源（{label}）", report["workflow"], 160)
+    elif stage == "plan_task":
         add_text("本轮提示词", plan.get("prompt"))
         add_workflow()
         add_tools("执行工具", plan.get("tool_calls"))

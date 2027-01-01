@@ -30,6 +30,7 @@ from app.memory.classifier import (
     is_task_request,
     requires_contextual_preference,
 )
+from app.memory.preferences import named_workflow, reusable_text, select_preferences
 from app.memory.store import MemoryItem, MemoryStore
 from app.schemas import (
     AgentPlan,
@@ -63,6 +64,8 @@ class AgentState(TypedDict, total=False):
     intent_classifier_error: str | None
     explicit_memory_write: bool
     apply_saved_preferences: bool
+    explicit_workflow: str | None
+    preference_report: dict[str, Any]
     retrieve_knowledge: bool
     conversation_history: Annotated[list[dict[str, str]], operator.add]
     memory_source_history: list[dict[str, str]]
@@ -273,6 +276,7 @@ def _instrument_node(node_name: str, handler):
             }
         elif node_name == "retrieve_context":
             diagnostics["retrieval"] = {
+                "preferences": payload.get("preference_report", {}),
                 "memory_counts": {
                     "semantic": len(payload.get("semantic_memories", [])),
                     "episodic": len(payload.get("episodic_memories", [])),
@@ -887,7 +891,14 @@ def _inject_saved_preferences(
     for item in semantic_memories[:3]:
         if item.get("memory_type") != "semantic":
             continue
-        text = " ".join(str(item.get("text", "")).split()).strip()
+        if item.get("memory_usage") == "workflow_default":
+            continue
+        value = (
+            item.get("visual_hint")
+            if item.get("memory_usage") == "workflow_style"
+            else item.get("text")
+        )
+        text = " ".join(str(value or "").split()).strip()
         if not text:
             continue
         text = text[:600]
@@ -897,7 +908,11 @@ def _inject_saved_preferences(
         if canonical in seen or canonical in normalized_prompt:
             continue
         seen.add(canonical)
-        preferences.append(text)
+        if item.get("memory_usage") == "workflow_style":
+            # A resolved visual term needs no planner instructions in the image prompt.
+            prompt_text = f"{prompt_text}, {text}" if prompt_text else text
+        else:
+            preferences.append(text)
     if not preferences:
         return prompt_text
     return (
@@ -1672,9 +1687,14 @@ async def classify_intent(
     )
 
     # Resolve automatic workflow selection only after classifying the task.
+    allowed = allowed_workflows or set()
+    requested_workflow = request.workflow
     if request.workflow is None:
-        allowed = allowed_workflows or set()
-        requested_workflow = _workflow_named_in_message(request.message, allowed)
+        requested_workflow = (
+            named_workflow(request.message, allowed)
+            if intent == "text_to_image"
+            else _workflow_named_in_message(request.message, allowed)
+        )
         selected_workflow = requested_workflow or _select_default_workflow(intent, allowed)
         request = request.model_copy(update={"workflow": selected_workflow})
 
@@ -1684,6 +1704,9 @@ async def classify_intent(
         "intent_classifier": classifier,
         "intent_classifier_error": classifier_error,
         "explicit_memory_write": explicit_memory_write,
+        # Preserve provenance before the automatic default masks an explicit choice.
+        "explicit_workflow": requested_workflow,
+        "preference_report": {},
         "apply_saved_preferences": apply_saved_preferences,
         "retrieve_knowledge": retrieve_knowledge,
         "conversation_history": [{"role": "user", "content": request.message}],
@@ -1757,12 +1780,18 @@ def build_graph(
         has_explicit_revision = bool(revision_context.get("previous_plan"))
         diagnostics = dict(state.get("diagnostics", {}))
 
+        report: dict[str, Any] = {"status": "searched" if state.get("apply_saved_preferences", True) else "skipped"}
+
         async def safe_memory_search(operation: str, **kwargs) -> list[MemoryItem]:
             nonlocal diagnostics
             try:
                 kwargs["user_id"] = state.get("user_id") or LOCAL_USER_ID
+                if operation == "search_semantic" and hasattr(memory, "search_with_report"):
+                    return await memory.search_with_report(request.message, report=report, **kwargs)
                 return await memory.search(request.message, **kwargs)
             except Exception as exc:  # noqa: BLE001 - memory is optional context
+                if operation == "search_semantic":
+                    report["status"] = "failed"
                 # 自动上下文是增强信息。Qdrant 或 embedding 暂时不可用时，
                 # 主任务仍可在没有该类记忆的情况下继续，诊断信息保留故障原因。
                 diagnostics = _append_diagnostic_warning(
@@ -1848,28 +1877,43 @@ def build_graph(
 
         semantic_candidates = []
         for item in semantic_memories:
-            # Old versions stored the entire mixed request as semantic memory.
-            # Recover its preference clause, or omit it if it is not safely
-            # identifiable as a reusable preference.
-            preference_text = extract_preference_text(item.text)
-            if preference_text is None:
-                # A legacy `kind=preference` label was also assigned by the
-                # semantic-memory compatibility layer, so it is not sufficient
-                # evidence that this text is a reusable user preference.
-                metadata = item.metadata or {}
-                is_marked_preference = (
-                    metadata.get("memory_scope") == "user_preference"
-                    or metadata.get("source_kind") == "extracted_preference"
-                )
-                if not is_marked_preference or is_task_request(item.text):
-                    continue
-                preference_text = item.text
-            if is_task_request(preference_text):
-                continue
-            payload = to_payload(item, "reusable_user_preference")
-            payload["text"] = preference_text
-            semantic_candidates.append(payload)
-        semantic_payload = deduplicate(semantic_candidates)[:semantic_memory_limit]
+            preference_text = reusable_text(item)
+            if preference_text:
+                payload = to_payload(item, "reusable_user_preference")
+                payload["text"] = preference_text
+                semantic_candidates.append(payload)
+
+        unique = deduplicate(semantic_candidates)
+        semantic_payload = unique[:semantic_memory_limit]
+        selected = None
+        unmatched = 0
+        if state["intent"] == "text_to_image":
+            # Resolve before model-specific tag retrieval, not after prompt compilation.
+            semantic_payload, selected, unmatched = select_preferences(
+                unique,
+                request.message,
+                workflow_allowlist,
+                state.get("explicit_workflow"),
+                semantic_memory_limit,
+            )
+            if selected:
+                request = request.model_copy(update={"workflow": selected})
+        report.update({
+            "candidates": len(semantic_memories),
+            "filtered": len(semantic_memories) - len(semantic_candidates),
+            "duplicates": len(semantic_candidates) - len(unique),
+            "unmatched": unmatched,
+            "limited": len(unique) - unmatched - len(semantic_payload),
+            "retained": len(semantic_payload),
+            "workflow_style": any(
+                item["memory_usage"] == "workflow_style" for item in semantic_payload
+            ),
+            "workflow": selected,
+            "source": (
+                "explicit" if selected and state.get("explicit_workflow")
+                else "preference" if selected else "automatic"
+            ),
+        })
         episodic_payload = deduplicate(
             [to_payload(item, "historical_task_reference") for item in episodic_memories]
         )
@@ -1988,6 +2032,8 @@ def build_graph(
                 )
         prompt_tag_payload = serialize_unique_knowledge(prompt_tag_results)
         return {
+            "request": request.model_dump(),
+            "preference_report": report,
             "semantic_memories": semantic_payload,
             "episodic_memories": episodic_payload,
             "perceptual_memories": perceptual_payload,
@@ -2070,12 +2116,19 @@ def build_graph(
                     for item in (tool_registry.describe() if tool_registry is not None else [])
                     if item.get("name") in _PLANNER_TOOL_NAMES
                 ]
+                # Enforce the same allowed choice at planning and compilation even if
+                # the model returns another valid workflow. Review still checks tool arguments.
+                locked = (state.get("preference_report") or {}).get("workflow")
+                if locked not in workflow_allowlist:
+                    locked = None
                 llm_plan = await llm.plan(
                     message=request.message,
                     intent=state["intent"],
                     workflow=request.workflow,
                     input_images=request.input_images,
-                    available_workflows=sorted(workflow_allowlist) or [request.workflow],
+                    available_workflows=(
+                        [locked] if locked else sorted(workflow_allowlist) or [request.workflow]
+                    ),
                     memories=state.get("retrieved_memories", []),
                     semantic_memories=state.get("semantic_memories", []),
                     episodic_memories=state.get("episodic_memories", []),
@@ -2093,6 +2146,8 @@ def build_graph(
                     revision_context=state.get("revision_context"),
                 )
                 plan = AgentPlan.model_validate(llm_plan)
+                if locked:
+                    plan = plan.model_copy(update={"workflow": locked})
 
                 revision_context = state.get("revision_context") or {}
                 previous_plan = revision_context.get("previous_plan") or {}
