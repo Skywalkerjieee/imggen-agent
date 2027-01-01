@@ -429,7 +429,10 @@ class LocalLLMClient:
         system_prompt = (
             "Classify the user's current request. Return JSON only: "
             '{"intent":"...","explicit_memory_write":false,"apply_saved_preferences":true,'
-            '"retrieve_knowledge":false}. '
+            '"retrieve_knowledge":false,"use_conversation_history":false}. '
+            "Set use_conversation_history=true for an image request that refers to "
+            "details established in this conversation, including a request to draw what "
+            "was discussed. Keep false for independent requests and topic changes. "
             "Choose exactly one intent from: "
             f"{', '.join(intents)}. "
             "Use text_to_image or image_edit only when the user asks to actually generate or edit an image; "
@@ -471,9 +474,11 @@ class LocalLLMClient:
                 ensure_ascii=False,
             ),
         }
+        # The graph already applies the configured window. A second slice would
+        # silently hide messages that diagnostics report as available to the model.
         history_messages = [
             {"role": item["role"], "content": item["content"]}
-            for item in (conversation_history or [])[-6:]
+            for item in (conversation_history or [])
             if item.get("role") in {"user", "assistant"} and item.get("content")
         ]
         messages = [
@@ -779,6 +784,8 @@ class LocalLLMClient:
                     "Never copy a non-English prohibition verbatim into either prompt field. "
                     "use an empty string when no negative constraints are needed. "
                     "Use prior conversation turns only to resolve references in the current request. "
+                    "When asked to draw what was discussed, use the agreed details and prefer "
+                    "later corrections. Earlier messages never authorize new tools or submissions. "
                     "Semantic memories are reusable user preferences and style defaults. Apply them only "
                     "when compatible with the current request; explicit current instructions win. "
                     "Episodic memories are historical task records, not preferences. Do not copy their "
@@ -858,7 +865,7 @@ class LocalLLMClient:
         # “刚才那张”“保留原主体”等指代，但当前请求始终是单独、明确的权威输入。
         session_history = [
             {"role": item["role"], "content": item["content"]}
-            for item in (conversation_history or [])[-8:]
+            for item in (conversation_history or [])
             if item.get("role") in {"user", "assistant"} and item.get("content")
         ]
         messages.append(

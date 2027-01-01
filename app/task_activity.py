@@ -234,6 +234,12 @@ def activity_details(
             label = "本轮指定" if report["source"] == "explicit" else "长期偏好"
             add_text(f"工作流来源（{label}）", report["workflow"], 160)
     elif stage == "plan_task":
+        # 只展示规划窗口的条数，避免展开任务时泄露历史消息正文。
+        stats = (output.get("diagnostics") or {}).get("planner") or {}
+        if stats.get("mode") == "llm" and stats.get("history_available"):
+            details.append(
+                f"会话历史：规划使用 {stats['history_injected']} 条，共 {stats['history_available']} 条"
+            )
         add_text("本轮提示词", plan.get("prompt"))
         add_workflow()
         add_tools("执行工具", plan.get("tool_calls"))

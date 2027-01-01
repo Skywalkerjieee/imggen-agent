@@ -13,6 +13,7 @@ import httpx
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.config import CLASSIFIER_HISTORY_LIMIT, PLANNER_HISTORY_LIMIT
 from app.knowledge.models import KnowledgeStore
 from app.knowledge.retrieval import (
     PROMPT_GUIDELINE_QUERY,
@@ -42,6 +43,7 @@ from app.schemas import (
 )
 from app.security.checkpoints import checkpoint_config
 from app.security.principal import LOCAL_USER_ID
+from app.services.conversation import refers_to_discussion, starts_new_task
 from app.tools.comfyui import ComfyUITool, WorkflowPreflightError
 from app.tools.registry import ToolInvocationContext, ToolRegistry
 from app.tools.workflow_loader import WorkflowLoader
@@ -59,6 +61,8 @@ class AgentState(TypedDict, total=False):
     auth_mode: str
     request: dict[str, Any]
     revision_context: dict[str, Any] | None
+    last_image_turn: dict[str, Any]
+    use_conversation_history: bool
     intent: Intent
     intent_classifier: str
     intent_classifier_error: str | None
@@ -210,7 +214,7 @@ def _request_duration_ms(diagnostics: dict[str, Any], completed_at: datetime) ->
     return round(max(0.0, (completed_at - started).total_seconds() * 1000), 3)
 
 
-def _instrument_node(node_name: str, handler):
+def _instrument_node(node_name: str, handler, *, history_limit: int = 0):
     """为 LangGraph 节点统一记录耗时、阶段和关键诊断摘要。"""
 
     async def instrumented(state: AgentState) -> dict[str, Any]:
@@ -267,7 +271,7 @@ def _instrument_node(node_name: str, handler):
                 "explicit_memory_write": explicit_memory_write,
                 "fallback_reason": payload.get("intent_classifier_error"),
                 "history_available": available_history,
-                "history_injected": min(available_history, _CLASSIFIER_HISTORY_LIMIT),
+                "history_injected": min(available_history, history_limit),
             }
             diagnostics["memory_write"] = {
                 "requested": explicit_memory_write,
@@ -302,7 +306,7 @@ def _instrument_node(node_name: str, handler):
                 "mode": plan.get("planner", "unknown"),
                 "fallback_reason": payload.get("planner_error"),
                 "history_available": available_history,
-                "history_injected": len(_planner_conversation_history(state)),
+                "history_injected": len(_planner_conversation_history(state, history_limit)),
             }
         elif node_name == "review_task":
             planner = dict(diagnostics.get("planner", {}))
@@ -371,8 +375,9 @@ _CJK_UNICODE_RANGES = (
     (0xFE30, 0xFE4F),
     (0xFF00, 0xFFEF),
 )
-_CLASSIFIER_HISTORY_LIMIT = 6
-_PLANNER_HISTORY_LIMIT = 8
+# Keep the former extraction scope independent: widening planning must not
+# change which earlier statements can ground a durable memory write.
+_EXTRACTION_HISTORY_LIMIT = 8
 _SUPPORTED_INTENTS = frozenset(
     {
         "text_to_image",
@@ -388,12 +393,14 @@ _SUPPORTED_INTENTS = frozenset(
 )
 
 
-def _planner_conversation_history(state: AgentState) -> list[dict[str, str]]:
+def _planner_conversation_history(state: AgentState, limit: int) -> list[dict[str, str]]:
     """Keep old image prompts out of independent image planning requests."""
     history = state.get("conversation_history", [])[:-1]
-    if state.get("intent") in _IMAGE_INTENTS and not state.get("revision_context"):
+    if state.get("intent") in _IMAGE_INTENTS and not (
+        state.get("revision_context") or state.get("use_conversation_history")
+    ):
         return []
-    return history[-_PLANNER_HISTORY_LIMIT:]
+    return history[-limit:]
 
 
 def _evidence_in_context(evidence: str, message: str) -> bool:
@@ -1608,6 +1615,7 @@ async def classify_intent(
     state: AgentState,
     llm: LocalLLMClient | None = None,
     allowed_workflows: set[str] | None = None,
+    history_limit: int = CLASSIFIER_HISTORY_LIMIT,
 ) -> dict[str, Any]:
     request = _request_from_state(state)
     intent: Intent = _fallback_intent(request)
@@ -1629,6 +1637,7 @@ async def classify_intent(
             intent = previous_intent
     classifier = "fallback"
     classifier_error: str | None = None
+    use_history = refers_to_discussion(request.message)
     explicit_memory_write = False
     apply_saved_preferences = intent in _IMAGE_INTENTS
     # 旧分类器没有 retrieve_knowledge 字段。None 表示采用兼容默认值：
@@ -1639,9 +1648,7 @@ async def classify_intent(
         classify = getattr(llm, "classify_request", None) or getattr(llm, "classify_intent", None)
     if callable(classify):
         try:
-            classifier_history = state.get("conversation_history", [])[
-                -_CLASSIFIER_HISTORY_LIMIT:
-            ]
+            classifier_history = state.get("conversation_history", [])[-history_limit:]
             classified = await classify(
                 message=request.message,
                 input_images=request.input_images,
@@ -1660,6 +1667,9 @@ async def classify_intent(
                 explicit_memory_write = classification.explicit_memory_write
                 apply_saved_preferences = classification.apply_saved_preferences
                 requested_retrieve_knowledge = classification.retrieve_knowledge
+                # Model hints only open the text window. Asset inheritance is
+                # resolved before vision analysis using the user's own checkpoint.
+                use_history = use_history or classification.use_conversation_history
             if candidate not in _SUPPORTED_INTENTS:
                 raise ValueError(f"Unsupported intent: {candidate!r}")
             intent = candidate
@@ -1706,6 +1716,7 @@ async def classify_intent(
         "explicit_memory_write": explicit_memory_write,
         # Preserve provenance before the automatic default masks an explicit choice.
         "explicit_workflow": requested_workflow,
+        "use_conversation_history": use_history and not starts_new_task(request.message),
         "preference_report": {},
         "apply_saved_preferences": apply_saved_preferences,
         "retrieve_knowledge": retrieve_knowledge,
@@ -1753,7 +1764,12 @@ def build_graph(
     perceptual_memory_limit: int = 3,
     tool_registry: ToolRegistry | None = None,
     knowledge_retriever: KnowledgeRetriever | None = None,
+    classifier_history_limit: int = CLASSIFIER_HISTORY_LIMIT,
+    planner_history_limit: int = PLANNER_HISTORY_LIMIT,
 ):
+    if min(classifier_history_limit, planner_history_limit) < 1:
+        # Python's [-0:] would otherwise expose the entire checkpoint.
+        raise ValueError("History limits must be positive")
     workflow_allowlist = set(allowed_workflows or [])
     # 自动检索与显式 knowledge.search 共用同一个领域服务。保留
     # knowledge_store 参数用于兼容旧调用方，并在未显式注入服务时构造它。
@@ -2108,7 +2124,7 @@ def build_graph(
 
     async def plan_task(state: AgentState) -> dict[str, Any]:
         request = _request_from_state(state)
-        planner_history = _planner_conversation_history(state)
+        planner_history = _planner_conversation_history(state, planner_history_limit)
         if llm is not None:
             try:
                 available_tools = [
@@ -2983,7 +2999,7 @@ def build_graph(
                 try:
                     extraction_context = {
                         "conversation_history": state.get("conversation_history", [])[
-                            -_PLANNER_HISTORY_LIMIT:
+                            -_EXTRACTION_HISTORY_LIMIT:
                         ],
                         "reference_image_analysis": state.get("reference_image_analysis", {}),
                         "other_session_history": state.get("memory_source_history", []),
@@ -3393,7 +3409,28 @@ def build_graph(
                 "不包含对图片内容的判断。\n\n"
                 + message
             )
+        # Keep the last successful image turn across chat/tool turns. Do not
+        # retain nested checkpoints, tool output or cancelled/failed proposals.
+        anchor = {}
+        if intent in _IMAGE_INTENTS and state.get("status") in {"planned", "completed"}:
+            anchor["last_image_turn"] = {
+                "user_id": state.get("user_id"),
+                "session_id": state.get("session_id"),
+                "status": state["status"],
+                "request": state["request"],
+                "plan": {
+                    key: plan.get(key)
+                    for key in ("intent", "workflow", "prompt", "negative_prompt", "input_images", "seed")
+                },
+                "output_images": state.get("output_images", []),
+                "revision_context": {
+                    "original_input_images": (state.get("revision_context") or {}).get(
+                        "original_input_images", state["request"].get("input_images", [])
+                    ),
+                },
+            }
         return {
+            **anchor,
             "response_message": message,
             "output_images": state.get("output_images", []),
             "conversation_history": [
@@ -3402,16 +3439,22 @@ def build_graph(
         }
 
     async def classify_request(state: AgentState) -> dict[str, Any]:
-        return await classify_intent(state, llm, workflow_allowlist)
+        return await classify_intent(state, llm, workflow_allowlist, classifier_history_limit)
 
     graph = StateGraph(AgentState)
-    graph.add_node("classify_intent", _instrument_node("classify_intent", classify_request))
+    graph.add_node(
+        "classify_intent",
+        _instrument_node("classify_intent", classify_request, history_limit=classifier_history_limit),
+    )
     graph.add_node("retrieve_context", _instrument_node("retrieve_context", retrieve_context))
     graph.add_node(
         "analyze_reference_images",
         _instrument_node("analyze_reference_images", analyze_reference_images),
     )
-    graph.add_node("plan_task", _instrument_node("plan_task", plan_task))
+    graph.add_node(
+        "plan_task",
+        _instrument_node("plan_task", plan_task, history_limit=planner_history_limit),
+    )
     graph.add_node("review_task", _instrument_node("review_task", review_task))
     graph.add_node("approval_gate", _instrument_node("approval_gate", approval_gate))
     graph.add_node("call_comfyui", _instrument_node("call_comfyui", call_comfyui))

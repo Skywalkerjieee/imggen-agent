@@ -207,6 +207,8 @@ class RequestClassification(BaseModel):
     intent: Intent
     explicit_memory_write: StrictBool = False
     apply_saved_preferences: StrictBool = True
+    # Only authorizes reading recent discussion. It cannot attach a file or submit a task.
+    use_conversation_history: StrictBool = False
     # 该字段只控制“图像任务前的自动知识检索”。它不是知识库工具的
     # 总开关：用户明确要求 knowledge.search 时，仍必须执行显式查询。
     # 使用可空类型是为了兼容旧版分类器；缺省时由 AgentGraph 根据意图

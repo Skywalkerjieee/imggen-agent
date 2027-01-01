@@ -6,6 +6,10 @@ from urllib.parse import urlsplit
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# 以消息计，约六轮分类、十二轮规划。经验初值，调整后重跑多轮评测。
+CLASSIFIER_HISTORY_LIMIT = 12
+PLANNER_HISTORY_LIMIT = 24
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -15,6 +19,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     dry_run: bool = True
     llm_enabled: bool = False
+    classifier_history_limit: int = Field(default=CLASSIFIER_HISTORY_LIMIT, ge=1)
+    planner_history_limit: int = Field(default=PLANNER_HISTORY_LIMIT, ge=1)
 
     auth_mode: Literal["disabled", "api_key", "oidc"] = "disabled"
     local_user_id: str = "local-user"
