@@ -108,6 +108,9 @@ def activity_message(
             return "参考图分析失败。"
         return f"参考图分析完成：已分析 {count} 张图像。"
     if stage == "plan_task":
+        # A failed chat request never produced a usable plan.
+        if output.get("status") == "failed":
+            return "规划未完成，请查看本轮错误提示。"
         plan = output.get("plan") or {}
         workflow = str(plan.get("workflow") or "").strip()
         planner = str(plan.get("planner") or "")
@@ -172,7 +175,7 @@ def activity_message(
                 return "未能从当前对话提取可保存的长期偏好。"
         return "会话记录已更新。"
     if stage == "respond":
-        return "最终回复已生成。"
+        return "本轮未完成。" if output.get("status") == "failed" else "最终回复已生成。"
     return f"{stage} 已完成。"
 
 
@@ -228,12 +231,20 @@ def activity_details(
                                ("unmatched", "条件不匹配或已覆盖"), ("limited", "超出上限")):
                 if report[key]:
                     details.append(f"{label}：{report[key]} 条")
+        if report.get("style"):
+            add_text("会话画风", report["style"])
         if report.get("workflow_style"):
             details.append("已匹配工作流的默认画风偏好")
         if report.get("workflow"):
             label = "本轮指定" if report["source"] == "explicit" else "长期偏好"
             add_text(f"工作流来源（{label}）", report["workflow"], 160)
     elif stage == "plan_task":
+        # 只展示规划窗口的条数，避免展开任务时泄露历史消息正文。
+        stats = (output.get("diagnostics") or {}).get("planner") or {}
+        if stats.get("mode") == "llm" and stats.get("history_available"):
+            details.append(
+                f"会话历史：规划使用 {stats['history_injected']} 条，共 {stats['history_available']} 条"
+            )
         add_text("本轮提示词", plan.get("prompt"))
         add_workflow()
         add_tools("执行工具", plan.get("tool_calls"))

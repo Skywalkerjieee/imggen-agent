@@ -75,6 +75,28 @@ def _styles(text: str) -> set[str]:
     return {key for key, names in _STYLES.items() if _mentions(text, names)}
 
 
+def discussion_style(history: list[dict[str, str]], message: str) -> str | None:
+    """只取用户最近明确表达的单一画风，遇到否定、歧义或新话题不回溯。"""
+    # 本轮已指定画风时沿用原始查询，避免附加旧画风或改变原检索排序。
+    if _styles(message) or re.search(r"改用.+风格|换成.+风格|取消画风|不指定画风", message):
+        return None
+    for turn in reversed(history):
+        if turn.get("role") != "user":
+            continue
+        text = turn["content"]
+        for clause in reversed(re.split(r"[，。；,\n]", text)):
+            styles = _styles(clause)
+            if styles:
+                if len(styles) == 1 and not _NEGATED.search(clause) and not re.search(
+                    r"取消|算了|不要了|[?？]|吗$|还是.*(?:风格|画风).*好", clause
+                ):
+                    return next(iter(styles))
+                return None
+            if re.search(r"风格|画风|重新开始|新任务|全新|换个主题|忽略之前", clause):
+                return None
+    return None
+
+
 def select_preferences(
     items: list[dict], message: str, allowed: set[str], explicit: str | None, limit: int
 ) -> tuple[list[dict], str | None, int]:

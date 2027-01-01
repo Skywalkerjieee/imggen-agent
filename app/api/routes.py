@@ -21,6 +21,12 @@ from app.schemas import (
 from app.security.checkpoints import checkpoint_config
 from app.security.principal import RequestPrincipal, get_request_principal
 from app.services.agent_graph import new_request_diagnostics, run_agent
+from app.services.conversation import (
+    asks_about_image,
+    refers_to_discussion,
+    requests_image_change,
+    starts_new_task,
+)
 from app.tools.registry import ToolInvocationContext
 
 router = APIRouter()
@@ -328,11 +334,32 @@ async def _prepare_turn(
     user_id: str = "local-user",
 ) -> tuple[AgentRequest, dict | None]:
     revision_context = None
-    if request.session_id and _is_follow_up_request(request.message):
+    question = asks_about_image(request.message)
+    if question and request.input_images:
+        return request, None
+    if request.session_id and (question or _is_follow_up_request(request.message)):
         snapshot = await graph.aget_state(checkpoint_config(user_id, request.session_id))
         previous = snapshot.values if snapshot else {}
         if previous.get("user_id") != user_id:
-            previous = {}
+            return request, None
+        if question:
+            # Reading an owned output is not a revision. Never copy a seed, workflow
+            # or submission decision into a question. Legacy anchors predate last_output.
+            output = previous.get("last_output") or previous.get("last_image_turn") or previous
+            if (
+                output.get("user_id") == user_id
+                and output.get("session_id") == request.session_id
+                and output.get("output_images")
+            ):
+                request = request.model_copy(update={"input_images": output["output_images"][:1]})
+            return request, None
+        # Legacy checkpoints only have the immediate turn. New ones retain
+        # a compact successful image turn even after intervening chat.
+        anchor = previous.get("last_image_turn")
+        if anchor and previous.get("status") != "awaiting_confirmation":
+            if anchor.get("user_id") != user_id or anchor.get("session_id") != request.session_id:
+                return request, None
+            previous = anchor
         previous_outputs = previous.get("output_images", [])
         previous_plan = previous.get("plan") or {}
         if (
@@ -342,6 +369,14 @@ async def _prepare_turn(
             in {"text_to_image", "image_edit", "image_prompt"}
         ):
             previous_request = AgentRequest.model_validate(previous["request"])
+            # A new upload takes precedence over an unrelated earlier scene.
+            original_input_images = (previous.get("revision_context") or {}).get(
+                "original_input_images", previous_request.input_images
+            )
+            if request.input_images and request.input_images not in (
+                previous_request.input_images, original_input_images, previous_outputs[:1]
+            ):
+                return request, None
             revision_context = _build_revision_context(
                 previous_request,
                 previous_plan,
@@ -361,23 +396,20 @@ async def _prepare_turn(
                     request = request.model_copy(
                         update={
                             "input_images": previous_inputs,
-                            "workflow": previous_plan.get("workflow") or request.workflow,
+                            "workflow": request.workflow or previous_plan.get("workflow"),
                         }
                     )
-            previous_context = previous.get("revision_context") or {}
-            original_input_images = previous_context.get(
-                "original_input_images", previous_request.input_images
-            )
-            if not submit_previous_prompt and previous_outputs and (
-                not request.input_images
-                or request.input_images == previous_request.input_images
-                or request.input_images == original_input_images
-            ):
+            if not submit_previous_prompt and previous_outputs:
                 request = request.model_copy(update={"input_images": previous_outputs[:1]})
             if request.workflow is None or request.workflow == previous_request.workflow:
+                inherited = previous_plan.get("workflow", request.workflow)
+                # When an output becomes a reference, let the classifier choose
+                # an editing template before model-specific retrieval begins.
+                if request.input_images and (inherited or "").startswith("text_to_image_"):
+                    inherited = None
                 request = request.model_copy(
                     update={
-                        "workflow": previous_plan.get("workflow", request.workflow),
+                        "workflow": inherited,
                         "seed": request.seed
                         if request.seed is not None
                         else previous_plan.get("seed"),
@@ -520,24 +552,35 @@ def _requests_previous_prompt_submission(message: str) -> bool:
 
 def _is_follow_up_request(message: str) -> bool:
     normalized = message.casefold()
+    # Discussed constraints need text only. Generic “刚才” and “继续”
+    # must not attach an old image to unrelated questions.
+    if starts_new_task(message):
+        return False
     markers = (
-        "继续",
-        "接着",
-        "刚才",
-        "刚刚",
         "上一张",
         "前一张",
-        "上一轮",
-        "上一次",
-        "刚生成",
-        "在此基础上",
+        "刚生成的图",
         "previous image",
         "last image",
-        "continue",
         "same image",
+        "previous prompt",
+        "上张图",
+        "刚才那张",
+        "刚刚那张",
     )
-    return any(marker in normalized for marker in markers) or _requests_previous_prompt_submission(
-        message
+    if any(marker in normalized for marker in markers):
+        return True
+    if refers_to_discussion(message):
+        return False
+    if requests_image_change(message) or _requests_previous_prompt_submission(message):
+        return True
+    references = ("继续", "接着", "刚才", "刚刚", "上一轮", "上一次", "在此基础上", "continue")
+    changes = (
+        "画面", "图像", "图片", "这张", "改成", "改为", "修改", "换成", "构图",
+        "背景", "提示词", "画下去", "调整", "editing", "change", "image", "prompt",
+    )
+    return any(word in normalized for word in references) and any(
+        word in normalized for word in changes
     )
 
 

@@ -1648,6 +1648,9 @@ def test_checkpoint_history_is_bounded_before_classifier_and_planner(tmp_path) -
                 llm=llm,
                 default_dry_run=True,
                 checkpointer=saver,
+                # Keep testing the previous deployment's smaller, configurable window.
+                classifier_history_limit=6,
+                planner_history_limit=8,
             )
             state = None
             for index in range(8):

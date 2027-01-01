@@ -134,6 +134,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             memory,
             llm=llm_client,
             default_dry_run=settings.dry_run,
+            classifier_history_limit=settings.classifier_history_limit,
+            planner_history_limit=settings.planner_history_limit,
             allowed_workflows=workflow_loader.names(),
             checkpointer=checkpointer,
             knowledge_store=knowledge,

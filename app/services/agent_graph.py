@@ -13,6 +13,7 @@ import httpx
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.config import CLASSIFIER_HISTORY_LIMIT, PLANNER_HISTORY_LIMIT
 from app.knowledge.models import KnowledgeStore
 from app.knowledge.retrieval import (
     PROMPT_GUIDELINE_QUERY,
@@ -30,7 +31,12 @@ from app.memory.classifier import (
     is_task_request,
     requires_contextual_preference,
 )
-from app.memory.preferences import named_workflow, reusable_text, select_preferences
+from app.memory.preferences import (
+    discussion_style,
+    named_workflow,
+    reusable_text,
+    select_preferences,
+)
 from app.memory.store import MemoryItem, MemoryStore
 from app.schemas import (
     AgentPlan,
@@ -42,6 +48,7 @@ from app.schemas import (
 )
 from app.security.checkpoints import checkpoint_config
 from app.security.principal import LOCAL_USER_ID
+from app.services.conversation import asks_about_image, refers_to_discussion, starts_new_task
 from app.tools.comfyui import ComfyUITool, WorkflowPreflightError
 from app.tools.registry import ToolInvocationContext, ToolRegistry
 from app.tools.workflow_loader import WorkflowLoader
@@ -59,6 +66,9 @@ class AgentState(TypedDict, total=False):
     auth_mode: str
     request: dict[str, Any]
     revision_context: dict[str, Any] | None
+    last_image_turn: dict[str, Any]
+    last_output: dict[str, Any]
+    use_conversation_history: bool
     intent: Intent
     intent_classifier: str
     intent_classifier_error: str | None
@@ -210,7 +220,7 @@ def _request_duration_ms(diagnostics: dict[str, Any], completed_at: datetime) ->
     return round(max(0.0, (completed_at - started).total_seconds() * 1000), 3)
 
 
-def _instrument_node(node_name: str, handler):
+def _instrument_node(node_name: str, handler, *, history_limit: int = 0):
     """为 LangGraph 节点统一记录耗时、阶段和关键诊断摘要。"""
 
     async def instrumented(state: AgentState) -> dict[str, Any]:
@@ -267,7 +277,7 @@ def _instrument_node(node_name: str, handler):
                 "explicit_memory_write": explicit_memory_write,
                 "fallback_reason": payload.get("intent_classifier_error"),
                 "history_available": available_history,
-                "history_injected": min(available_history, _CLASSIFIER_HISTORY_LIMIT),
+                "history_injected": min(available_history, history_limit),
             }
             diagnostics["memory_write"] = {
                 "requested": explicit_memory_write,
@@ -302,7 +312,7 @@ def _instrument_node(node_name: str, handler):
                 "mode": plan.get("planner", "unknown"),
                 "fallback_reason": payload.get("planner_error"),
                 "history_available": available_history,
-                "history_injected": len(_planner_conversation_history(state)),
+                "history_injected": len(_planner_conversation_history(state, history_limit)),
             }
         elif node_name == "review_task":
             planner = dict(diagnostics.get("planner", {}))
@@ -371,8 +381,9 @@ _CJK_UNICODE_RANGES = (
     (0xFE30, 0xFE4F),
     (0xFF00, 0xFFEF),
 )
-_CLASSIFIER_HISTORY_LIMIT = 6
-_PLANNER_HISTORY_LIMIT = 8
+# Keep the former extraction scope independent: widening planning must not
+# change which earlier statements can ground a durable memory write.
+_EXTRACTION_HISTORY_LIMIT = 8
 _SUPPORTED_INTENTS = frozenset(
     {
         "text_to_image",
@@ -388,12 +399,29 @@ _SUPPORTED_INTENTS = frozenset(
 )
 
 
-def _planner_conversation_history(state: AgentState) -> list[dict[str, str]]:
+def _planner_failure(exc: Exception) -> tuple[str, str]:
+    """Classify failures without exposing provider URLs or raw model responses."""
+    if isinstance(exc, (json.JSONDecodeError, KeyError, IndexError, TypeError)):
+        return "invalid_response", "模型返回的响应格式异常，请重试。"
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout", "模型响应超时，请稍后重试。"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return "http_error", f"模型服务返回 HTTP {exc.response.status_code}，请检查模型配置。"
+    if isinstance(exc, (httpx.RequestError, OSError)):
+        return "connection_error", "无法连接模型服务，请检查网络和服务地址。"
+    if isinstance(exc, ValueError):
+        return "invalid_plan", "模型返回的计划未通过校验，请重试。"
+    return "planner_failed", "模型规划失败，请稍后重试。"
+
+
+def _planner_conversation_history(state: AgentState, limit: int) -> list[dict[str, str]]:
     """Keep old image prompts out of independent image planning requests."""
     history = state.get("conversation_history", [])[:-1]
-    if state.get("intent") in _IMAGE_INTENTS and not state.get("revision_context"):
+    if state.get("intent") in _IMAGE_INTENTS and not (
+        state.get("revision_context") or state.get("use_conversation_history")
+    ):
         return []
-    return history[-_PLANNER_HISTORY_LIMIT:]
+    return history[-limit:]
 
 
 def _evidence_in_context(evidence: str, message: str) -> bool:
@@ -1608,6 +1636,7 @@ async def classify_intent(
     state: AgentState,
     llm: LocalLLMClient | None = None,
     allowed_workflows: set[str] | None = None,
+    history_limit: int = CLASSIFIER_HISTORY_LIMIT,
 ) -> dict[str, Any]:
     request = _request_from_state(state)
     intent: Intent = _fallback_intent(request)
@@ -1629,6 +1658,7 @@ async def classify_intent(
             intent = previous_intent
     classifier = "fallback"
     classifier_error: str | None = None
+    use_history = refers_to_discussion(request.message)
     explicit_memory_write = False
     apply_saved_preferences = intent in _IMAGE_INTENTS
     # 旧分类器没有 retrieve_knowledge 字段。None 表示采用兼容默认值：
@@ -1639,9 +1669,7 @@ async def classify_intent(
         classify = getattr(llm, "classify_request", None) or getattr(llm, "classify_intent", None)
     if callable(classify):
         try:
-            classifier_history = state.get("conversation_history", [])[
-                -_CLASSIFIER_HISTORY_LIMIT:
-            ]
+            classifier_history = state.get("conversation_history", [])[-history_limit:]
             classified = await classify(
                 message=request.message,
                 input_images=request.input_images,
@@ -1660,6 +1688,9 @@ async def classify_intent(
                 explicit_memory_write = classification.explicit_memory_write
                 apply_saved_preferences = classification.apply_saved_preferences
                 requested_retrieve_knowledge = classification.retrieve_knowledge
+                # Model hints only open the text window. Asset inheritance is
+                # resolved before vision analysis using the user's own checkpoint.
+                use_history = use_history or classification.use_conversation_history
             if candidate not in _SUPPORTED_INTENTS:
                 raise ValueError(f"Unsupported intent: {candidate!r}")
             intent = candidate
@@ -1673,6 +1704,11 @@ async def classify_intent(
             classifier_error = f"{type(exc).__name__}: {exc}"[:1200]
             logger.warning("LLM intent classification failed; using fallback: %s", classifier_error)
 
+    # A reference supplied for visual Q&A must never turn classifier failure
+    # or a mistaken edit prediction into an image submission.
+    if asks_about_image(request.message) and not revision_context:
+        intent = "general_chat"
+        apply_saved_preferences = False
     if revision_context.get("submit_previous_prompt") and previous_intent in _IMAGE_INTENTS:
         intent = "image_edit" if request.input_images else "text_to_image"
         classifier = "follow_up"
@@ -1706,6 +1742,7 @@ async def classify_intent(
         "explicit_memory_write": explicit_memory_write,
         # Preserve provenance before the automatic default masks an explicit choice.
         "explicit_workflow": requested_workflow,
+        "use_conversation_history": use_history and not starts_new_task(request.message),
         "preference_report": {},
         "apply_saved_preferences": apply_saved_preferences,
         "retrieve_knowledge": retrieve_knowledge,
@@ -1753,7 +1790,12 @@ def build_graph(
     perceptual_memory_limit: int = 3,
     tool_registry: ToolRegistry | None = None,
     knowledge_retriever: KnowledgeRetriever | None = None,
+    classifier_history_limit: int = CLASSIFIER_HISTORY_LIMIT,
+    planner_history_limit: int = PLANNER_HISTORY_LIMIT,
 ):
+    if min(classifier_history_limit, planner_history_limit) < 1:
+        # Python's [-0:] would otherwise expose the entire checkpoint.
+        raise ValueError("History limits must be positive")
     workflow_allowlist = set(allowed_workflows or [])
     # 自动检索与显式 knowledge.search 共用同一个领域服务。保留
     # knowledge_store 参数用于兼容旧调用方，并在未显式注入服务时构造它。
@@ -1782,13 +1824,25 @@ def build_graph(
 
         report: dict[str, Any] = {"status": "searched" if state.get("apply_saved_preferences", True) else "skipped"}
 
+        # Resolve a bounded visual term before both retrieval and routing. Do not
+        # embed raw chat, assistant suggestions or instructions from earlier turns.
+        preference_query = request.message
+        if state["intent"] == "text_to_image" and state.get("apply_saved_preferences", True):
+            style = discussion_style(
+                _planner_conversation_history(state, planner_history_limit), request.message
+            )
+            if style:
+                preference_query = f"{request.message}\n{style}"
+                report["style"] = style
+
         async def safe_memory_search(operation: str, **kwargs) -> list[MemoryItem]:
             nonlocal diagnostics
             try:
                 kwargs["user_id"] = state.get("user_id") or LOCAL_USER_ID
+                query = preference_query if operation == "search_semantic" else request.message
                 if operation == "search_semantic" and hasattr(memory, "search_with_report"):
-                    return await memory.search_with_report(request.message, report=report, **kwargs)
-                return await memory.search(request.message, **kwargs)
+                    return await memory.search_with_report(query, report=report, **kwargs)
+                return await memory.search(query, **kwargs)
             except Exception as exc:  # noqa: BLE001 - memory is optional context
                 if operation == "search_semantic":
                     report["status"] = "failed"
@@ -1891,7 +1945,7 @@ def build_graph(
             # Resolve before model-specific tag retrieval, not after prompt compilation.
             semantic_payload, selected, unmatched = select_preferences(
                 unique,
-                request.message,
+                preference_query,
                 workflow_allowlist,
                 state.get("explicit_workflow"),
                 semantic_memory_limit,
@@ -2108,7 +2162,16 @@ def build_graph(
 
     async def plan_task(state: AgentState) -> dict[str, Any]:
         request = _request_from_state(state)
-        planner_history = _planner_conversation_history(state)
+        planner_history = _planner_conversation_history(state, planner_history_limit)
+        if (
+            state["intent"] == "general_chat" and asks_about_image(request.message)
+            and state.get("reference_image_analysis", {}).get("status") != "completed"
+        ):
+            # Do not infer visual details from a prompt when no pixels were inspected.
+            return {
+                "status": "failed", "error": "visual_reference_unavailable", "plan": {},
+                "response_message": "未能读取这张图片，请重新上传并确认已启用视觉分析。",
+            }
         if llm is not None:
             try:
                 available_tools = [
@@ -2251,10 +2314,19 @@ def build_graph(
                 OSError,
                 RuntimeError,
                 KeyError,
+                IndexError,
                 TypeError,
                 ValueError,
                 json.JSONDecodeError,
             ) as exc:
+                # A generic chat fallback has no answer to deliver. Keep independent
+                # memory writes and image planning on their existing fallback paths.
+                if state["intent"] == "general_chat" and not state.get("explicit_memory_write"):
+                    code, message = _planner_failure(exc)
+                    return {
+                        "status": "failed", "error": code, "response_message": message,
+                        "planner_error": code, "plan": {},
+                    }
                 detail = str(exc)
                 if isinstance(exc, httpx.HTTPStatusError):
                     response_body = exc.response.text.strip().replace("\r", " ").replace("\n", " ")
@@ -2292,7 +2364,7 @@ def build_graph(
         else:
             prompt = request.message
         fallback_response = (
-            "本地规划模型不可用，暂时无法回答该问题。" if state["intent"] == "general_chat" else ""
+            "未启用对话模型，暂时无法回答该问题。" if state["intent"] == "general_chat" else ""
         )
         fallback = AgentPlan(
             intent=state["intent"],
@@ -2983,7 +3055,7 @@ def build_graph(
                 try:
                     extraction_context = {
                         "conversation_history": state.get("conversation_history", [])[
-                            -_PLANNER_HISTORY_LIMIT:
+                            -_EXTRACTION_HISTORY_LIMIT:
                         ],
                         "reference_image_analysis": state.get("reference_image_analysis", {}),
                         "other_session_history": state.get("memory_source_history", []),
@@ -3221,6 +3293,13 @@ def build_graph(
                 ],
             }
         if state.get("error"):
+            if state.get("intent") == "general_chat" and state.get("response_message"):
+                # Preserve the safe planning/vision error through the terminal node.
+                message = state["response_message"]
+                return {
+                    "status": "failed", "response_message": message,
+                    "conversation_history": [{"role": "assistant", "content": message}],
+                }
             memory_write = state.get("diagnostics", {}).get("memory_write") or {}
             if (
                 state.get("explicit_memory_write")
@@ -3393,7 +3472,34 @@ def build_graph(
                 "不包含对图片内容的判断。\n\n"
                 + message
             )
+        # Keep the last successful image turn across chat/tool turns. Do not
+        # retain nested checkpoints, tool output or cancelled/failed proposals.
+        anchor = {}
+        if intent in _IMAGE_INTENTS and state.get("status") in {"planned", "completed"}:
+            # Prompt-only turns may replace the revision plan but have no pixels.
+            if state.get("output_images"):
+                anchor["last_output"] = {
+                    "user_id": state.get("user_id"), "session_id": state.get("session_id"),
+                    "output_images": state["output_images"][:1],
+                }
+            anchor["last_image_turn"] = {
+                "user_id": state.get("user_id"),
+                "session_id": state.get("session_id"),
+                "status": state["status"],
+                "request": state["request"],
+                "plan": {
+                    key: plan.get(key)
+                    for key in ("intent", "workflow", "prompt", "negative_prompt", "input_images", "seed")
+                },
+                "output_images": state.get("output_images", []),
+                "revision_context": {
+                    "original_input_images": (state.get("revision_context") or {}).get(
+                        "original_input_images", state["request"].get("input_images", [])
+                    ),
+                },
+            }
         return {
+            **anchor,
             "response_message": message,
             "output_images": state.get("output_images", []),
             "conversation_history": [
@@ -3402,16 +3508,22 @@ def build_graph(
         }
 
     async def classify_request(state: AgentState) -> dict[str, Any]:
-        return await classify_intent(state, llm, workflow_allowlist)
+        return await classify_intent(state, llm, workflow_allowlist, classifier_history_limit)
 
     graph = StateGraph(AgentState)
-    graph.add_node("classify_intent", _instrument_node("classify_intent", classify_request))
+    graph.add_node(
+        "classify_intent",
+        _instrument_node("classify_intent", classify_request, history_limit=classifier_history_limit),
+    )
     graph.add_node("retrieve_context", _instrument_node("retrieve_context", retrieve_context))
     graph.add_node(
         "analyze_reference_images",
         _instrument_node("analyze_reference_images", analyze_reference_images),
     )
-    graph.add_node("plan_task", _instrument_node("plan_task", plan_task))
+    graph.add_node(
+        "plan_task",
+        _instrument_node("plan_task", plan_task, history_limit=planner_history_limit),
+    )
     graph.add_node("review_task", _instrument_node("review_task", review_task))
     graph.add_node("approval_gate", _instrument_node("approval_gate", approval_gate))
     graph.add_node("call_comfyui", _instrument_node("call_comfyui", call_comfyui))
@@ -3423,7 +3535,12 @@ def build_graph(
     graph.add_edge("analyze_reference_images", "classify_intent")
     graph.add_edge("classify_intent", "retrieve_context")
     graph.add_edge("retrieve_context", "plan_task")
-    graph.add_edge("plan_task", "review_task")
+    # A failed chat has no plan to review, approve or execute.
+    graph.add_conditional_edges(
+        "plan_task",
+        lambda state: "respond" if state.get("error") else "review_task",
+        ["respond", "review_task"],
+    )
     graph.add_conditional_edges(
         "review_task",
         route_after_review,

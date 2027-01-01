@@ -2,7 +2,7 @@
   "1": {
     "class_type": "UNETLoader",
     "inputs": {
-      "unet_name": "anima-base-v1.0.safetensors",
+      "unet_name": "anima-turbo-v1.2.safetensors",
       "weight_dtype": "default"
     }
   },
@@ -68,8 +68,8 @@
         0
       ],
       "seed": "{{seed}}",
-      "steps": 30,
-      "cfg": 4,
+      "steps": 8,
+      "cfg": 2,
       "sampler_name": "er_sde",
       "scheduler": "simple",
       "denoise": 1
@@ -91,7 +91,7 @@
   "9": {
     "class_type": "SaveImage",
     "inputs": {
-      "filename_prefix": "imggen-agent/anima-base-v1",
+      "filename_prefix": "imggen-agent/anima-turbo-v1.2",
       "images": [
         "8",
         0
