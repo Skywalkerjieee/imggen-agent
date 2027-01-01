@@ -920,18 +920,34 @@ class LocalLLMClient:
                 ),
             }
         )
-        response = await self.chat(
-            messages,
-            temperature=0,
-            response_format={"type": "json_object"},
-        )
-        content = response["choices"][0]["message"]["content"]
         try:
+            response = await self.chat(
+                messages,
+                temperature=0,
+                response_format={"type": "json_object"},
+            )
+            content = response["choices"][0]["message"]["content"]
             return _parse_plan_content(
                 content,
                 intent=intent,
                 workflow=workflow,
                 input_images=input_images,
+            )
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+            # Retry the original request once. Never salvage or replay a tool call
+            # from a malformed envelope or concatenated JSON documents.
+            instruction = (
+                "Regenerate the plan as exactly one JSON object. No Markdown, "
+                "commentary, or second object. Use the original request only."
+            )
+            retry = await self.chat(
+                [*messages, {"role": "user", "content": instruction}],
+                temperature=0,
+                response_format={"type": "json_object"},
+            )
+            return _parse_plan_content(
+                retry["choices"][0]["message"]["content"],
+                intent=intent, workflow=workflow, input_images=input_images,
             )
         except ValueError as exc:
             if not str(exc).startswith("LLM response missing prompt"):

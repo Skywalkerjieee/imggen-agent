@@ -21,7 +21,12 @@ from app.schemas import (
 from app.security.checkpoints import checkpoint_config
 from app.security.principal import RequestPrincipal, get_request_principal
 from app.services.agent_graph import new_request_diagnostics, run_agent
-from app.services.conversation import refers_to_discussion, requests_image_change, starts_new_task
+from app.services.conversation import (
+    asks_about_image,
+    refers_to_discussion,
+    requests_image_change,
+    starts_new_task,
+)
 from app.tools.registry import ToolInvocationContext
 
 router = APIRouter()
@@ -329,10 +334,24 @@ async def _prepare_turn(
     user_id: str = "local-user",
 ) -> tuple[AgentRequest, dict | None]:
     revision_context = None
-    if request.session_id and _is_follow_up_request(request.message):
+    question = asks_about_image(request.message)
+    if question and request.input_images:
+        return request, None
+    if request.session_id and (question or _is_follow_up_request(request.message)):
         snapshot = await graph.aget_state(checkpoint_config(user_id, request.session_id))
         previous = snapshot.values if snapshot else {}
         if previous.get("user_id") != user_id:
+            return request, None
+        if question:
+            # Reading an owned output is not a revision. Never copy a seed, workflow
+            # or submission decision into a question. Legacy anchors predate last_output.
+            output = previous.get("last_output") or previous.get("last_image_turn") or previous
+            if (
+                output.get("user_id") == user_id
+                and output.get("session_id") == request.session_id
+                and output.get("output_images")
+            ):
+                request = request.model_copy(update={"input_images": output["output_images"][:1]})
             return request, None
         # Legacy checkpoints only have the immediate turn. New ones retain
         # a compact successful image turn even after intervening chat.

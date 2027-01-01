@@ -28,6 +28,18 @@ def refers_to_discussion(message: str) -> bool:
     )
 
 
+def asks_about_image(message: str) -> bool:
+    """仅将明确指向图像的评价或提问绑定到最近成图，避免把改图指令当作问答。"""
+    if starts_new_task(message) or re.search(
+        r"改成|换成|生成一|重新生成|修改|重绘|帮我画|写提示词|编辑|换掉|改为|调整为", message
+    ):
+        return False
+    return bool(
+        re.search(r"这张图|这幅画|这张画|上一张|上张图|刚生成的图|这张的|这幅图", message)
+        and re.search(r"怎么样|如何|什么|哪些|评价|分析|点评|觉得|看法|好不好|吗|[?？]", message)
+    )
+
+
 def requests_image_change(message: str) -> bool:
     """识别省略了“上一张”的续改；普通问答和独立创作不自动附图。"""
     return bool(
